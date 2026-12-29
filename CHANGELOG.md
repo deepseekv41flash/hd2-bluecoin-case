@@ -26,6 +26,7 @@
 - **测试工具故障与恢复（不是产品失败）**：首次 GUI runner 在 armed 时试图关闭此前 CLI 启动的游戏，`CloseMainWindow` 8 s 超时后 `Stop-Process -Force` 只等 2 s 就判定仍存活并中止，随后自行终止了 GUI；因强制杀进程留下 armed state/hosts/CA。私有 runner 不是产品；用冻结 CLI `cleanup` 退出 0：`hosts_clean=True cert_removed=True`、`stale capture cleaned`，状态 ready。随后改从无游戏运行状态重试（由 GUI 的打开游戏按钮启动），上述完整 GUI live 通过。
 - **最终清理**：两套 live 结束后删除临时解压路径的两条 `HD2 BlueCoin Case` 测试规则（用管理员提权脚本；非提权 PowerShell 正确被 Windows 拒绝），核对 raw 回到 921、该路径规则 0、custom=0、22 条旧自动询问规则未动；hosts 标记不存在、capture state 不存在、443/CRL 端口无监听、私有 CLI token 不存在、`inspect_system_status()=ready`，游戏进程保持运行。实现、日志与完整对照见 [docs/evidence.md](docs/evidence.md) §8。
 - **CI**：产品/构建提交 `59748bf` 的首次远端测试暴露一个仅测试侧的临时目录别名假设（GitHub runner 临时路径未解析 vs `.resolve()` 哈希不同），测试修正 `f815d12` 未改产品源码；最新 run `52580887451` 在 `f815d12` 上 Unit tests / Compile all / Hygiene guard / Whitespace check 全绿。已验证 ZIP 仍由 `59748bf` 干净树构建，无需重建。
+- **GitHub Release 已发布**：首个预发布版 [v0.3.0-rc.2](https://github.com/deepseekv41flash/hd2-bluecoin-case/releases/tag/v0.3.0-rc.2) 提供 `hd2-bluecoin-case-0.3.0-rc.2-windows-x64-portable.zip`（合并包，SHA-256 `ac782b72…1461`，与实机验证版逐字节一致）、`...-cli.zip`（CLI-only，`3d60f981…0239`，15,214,659 bytes）与 `...-gui.zip`（GUI-only，`0c452b6d…06b5`，15,400,393 bytes），以及三包的 `SHA256SUMS.txt`。两个分包由同一已验证 clean-tree 便携目录派生：保留对应 exe 与共享 `_internal`，仅省去另一个 exe 并附 `EDITION.txt`；分别通过离线冒烟（CLI 版本/预演/受保护 `--out`，GUI Tk 初始化/版本/helper 外部 state 拒绝）。合并包未重打包。
 
 ## 0.3.0-rc.1 — 2026-12-30
 

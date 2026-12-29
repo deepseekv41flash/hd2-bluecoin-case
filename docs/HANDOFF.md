@@ -6,7 +6,7 @@
 >
 > **前基线提交**：`fb54720b100205a5702f3a04366d382d1b8b3fd0`（`0.2.0-rc.1`）；rc.2 的代码/构建提交为 `59748bf96fab28d057d405543112ea091442d043`，最终文档提交以 `git log` 为准；下方 rc.1/0.2.0 记录保留为已验证基线
 >
-> **版本与形态**：`0.3.0-rc.2`，Python 3.11+ / Windows CLI + Tkinter/ttk 单窗口 GUI + PyInstaller onedir 便携包（本地构建）。**2026-12-30 已在自有测试号完成 rc.2 冻结 CLI 与 env-gated GUI live：全新解压路径先创建窄防火墙规则再监听，未新增 Windows 自动询问规则；CLI/GUI 抓包清理、GUI 1 轮 3/3 rewarded、状态 ready。** rc.1 的 180 秒排空/多轮/限流结果见 evidence §7；rc.2 防火墙修复与构建指纹见下方最新交接和 evidence §8。尚未代码签名、尚未发布 GitHub Release、尚无自动更新**
+> **版本与形态**：`0.3.0-rc.2`，Python 3.11+ / Windows CLI + Tkinter/ttk 单窗口 GUI + PyInstaller onedir 便携包（本地构建）。**2026-12-30 已在自有测试号完成 rc.2 冻结 CLI 与 env-gated GUI live：全新解压路径先创建窄防火墙规则再监听，未新增 Windows 自动询问规则；CLI/GUI 抓包清理、GUI 1 轮 3/3 rewarded、状态 ready。** rc.1 的 180 秒排空/多轮/限流结果见 evidence §7；rc.2 防火墙修复与构建指纹见下方最新交接和 evidence §8。**已发布首个 GitHub 预发布版 [v0.3.0-rc.2](https://github.com/deepseekv41flash/hd2-bluecoin-case/releases/tag/v0.3.0-rc.2)：合并便携包 + CLI-only + GUI-only ZIP + SHA256SUMS**；未做代码签名、无自动更新**
 
 这份文档给下一会话或下一位维护者直接接手用。聊天记录不是前提；先读本文，再按需查 [README](../README.md)、[SECURITY](../SECURITY.md)、[evidence](evidence.md)、[CHANGELOG](../CHANGELOG.md) 和源码。
 
@@ -30,7 +30,7 @@
 ### 离线验证与测试
 
 - 新增 12 项，共 **123 项**离线 unittest：冻结规则参数/路径哈希/失败清理/前缀保护/PowerShell 合并环境/arm 顺序与回滚；capture 顺序、arm 失败不启监听、arm 后 proxy/CRL 启动失败仍 disarm、日志语义、UAC 跳过改为无服务等。`_dispose_root` 线程等待/gc 保护保留，不可删。
-- 尚未 code signing/Release；以下为 rc.2 完成后的最终冻结验证（完整表见 evidence §8）。
+- 未做代码签名；已发布 GitHub 预发布版 v0.3.0-rc.2。以下为 rc.2 完成后的最终冻结验证（完整表见 evidence §8）。
 
 ### 最终冻结构建与 live（已完成）
 
@@ -41,7 +41,8 @@
 - **一次测试 harness 故障（不是产品失败）**：首次 GUI runner 的 `CloseMainWindow` 8s 超时后 `Stop-Process -Force` 只等2s 就判断游戏尚未退出并放弃，finally 强行终止了 armed 的 GUI，留下 hosts/CA/state。用冻结 `cleanup` 退出0自动还原（`hosts_clean=True cert_removed=True`、`stale capture cleaned`）。随后从无游戏进程状态重试，GUI 的打开游戏按钮启动成功，完整 1 轮 live 通过。此故障与恢复记入 evidence §8.5。
 - **最终清理**：只删除本次临时解压路径的2条 `HD2 BlueCoin Case` 规则（通过管理员提权的私有清理脚本；非提权 PowerShell 被 Windows 拒绝属预期）。最终 raw 回到 921、该路径0、custom=0、旧自动询问规则仍22；hosts 标记无、state无、products端口无监听、私有 CLI token无、`inspect_system_status()=ready`，游戏保持运行（PID 33980 Responding）。测试规则未残留；文档与私有证据均无真实 token/签名。
 - **实际 CI 与测试修正**：首次远端 run `52580598422`（head `74b0020`，产品代码同构建提交 `59748bf`）只在新增的路径哈希测试失败，原因是 GitHub runner 的临时目录有 8.3/别名，测试误把未解析路径与 `.resolve()` 后路径比较；产品实际始终用已解析 exe 计算哈希，非产品缺陷。仅测试修正提交 `f815d12`（已解析路径词法规范化对照）后，run `52580887451` 的 Unit tests / Compile all / Hygiene guard / Whitespace check 全绿。ZIP 仍是 `59748bf` 干净树产物，不需重建。
-- **限制/下一步**：GUI live 是控制器自动跑真实冻结 exe/处理函数，不是人工鼠标；无 Python 干净VM、代码签名、GitHub Release、自动更新仍未做。本轮未再测多轮（rc.1 已验证2轮）；新规则只抑制交互式控制台 Defender 对本机 TCP443 的询问，不外推到 RDP 远程会话/组织策略/第三方防火墙。若要发布，先推 docs/evidence 并看 CI，再考虑 tag/Release。
+- **GitHub Release 分发（首个预发布）**：已发布 [v0.3.0-rc.2](https://github.com/deepseekv41flash/hd2-bluecoin-case/releases/tag/v0.3.0-rc.2)，资产为合并便携包（`ac782b72…1461`，17533068 bytes，与 live 验证 ZIP 逐字节一致）、CLI-only（`3d60f981…0239`，15214659 bytes）、GUI-only（`0c452b6d…06b5`，15400393 bytes）及三包 `SHA256SUMS.txt`。分包从同一 `dist/HD2 BlueCoin Case` 派生，仅省略另一个 exe、加入 `EDITION.txt`；同一 `_internal`/对应 exe 字节不变，CLI `--version`/预演/受保护 `--out` 与 GUI 真实 Tk 初始化/版本/helper 外部 state 拒绝离线冒烟通过。Release 正文存于 `docs/releases/v0.3.0-rc.2.md`。
+- **限制/下一步**：GUI live 是控制器自动跑真实冻结 exe/处理函数，不是人工鼠标；无 Python 干净VM、代码签名、稳定正式版、自动更新仍未做。本轮未再测多轮（rc.1 已验证2轮）；新规则只抑制交互式控制台 Defender 对本机 TCP443 的询问，不外推到 RDP 远程会话/组织策略/第三方防火墙。v0.3.0-rc.2 已作为首个 GitHub 预发布版发布；若后续转正式版，继续走完整离线/冻结/实机/CI 门禁。
 
 ### 后续注意（不要回退）
 

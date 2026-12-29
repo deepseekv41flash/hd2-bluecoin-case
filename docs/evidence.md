@@ -260,4 +260,22 @@
 - **临时测试规则移除**：两套 live 结束后，仅对 `HD2 BlueCoin Case` 组内两条以 `HD2 BlueCoin Case Capture Relay ` 开头的 rc.2 规则执行删除。当前会话非管理员，直接 `Remove-NetFirewallRule` 被 Windows 以“拒绝访问”正确阻止；随后通过管理员 PowerShell 脚本按规则对象删除成功：`removed_count=2`、`removing=...895e7386a7`、`removing=...f87bed62ad`、`remaining_custom_group=0`。未删除/修改任何历史自动规则或其他程序规则。
 - **最终只读核对（01:57:29）**：raw rule value **921**（回到修复前）、该临时解压路径规则 **0**、本产品组规则 **0**、历史自动询问规则仍 **22**；hosts 无 `# hd2-bluecoin-case` 标记、capture state 不存在、CLI 私有 token 不存在、443/8080/18080/28080/38080/48080 无监听、`inspect_system_status()=ready`；游戏 PID 33980 仍运行并 Responding。
 - **证据留存边界**：原始规则快照（before/during/after/after-gui/final-clean）、冻结 CLI/GUI 日志、运行器最终状态、恢复日志与 CUA 截图都在仓外私有目录；公开仓库只保留本节的聚合/计数、路径哈希后的规则显示名、构建指纹和 token sha8。
-- **限制**：本机是真实 Windows Defender 防火墙（三配置启用、活动 Public），不是无防火墙或第三方防火墙环境；RDP/远程桌面会话中公网/私有配置文件可能被 Windows 特殊处理，本次为交互式控制台登录，不把它外推为所有远程会话的保证。若组织策略/杀毒软件覆盖规则，或用户手动删除/禁用规则，仍可能提示。规则按 exe 路径保留，因此迁移/重新解压会留下旧路径规则，可用文档中的管理员清理命令；源码模式刻意不为 `python.exe` 放行。GUI live 是控制器自动操作，不是人工鼠标点击；无 Python 干净 VM、代码签名与 Release 仍未做。
+- **限制**：本机是真实 Windows Defender 防火墙（三配置启用、活动 Public），不是无防火墙或第三方防火墙环境；RDP/远程桌面会话中公网/私有配置文件可能被 Windows 特殊处理，本次为交互式控制台登录，不把它外推为所有远程会话的保证。若组织策略/杀毒软件覆盖规则，或用户手动删除/禁用规则，仍可能提示。规则按 exe 路径保留，因此迁移/重新解压会留下旧路径规则，可用文档中的管理员清理命令；源码模式刻意不为 `python.exe` 放行。GUI live 是控制器自动操作，不是人工鼠标点击；无 Python 干净 VM、代码签名与稳定正式版仍未做。v0.3.0-rc.2 已作为首个 GitHub 预发布版发布，资产见 §8.7。
+
+### 8.7 GitHub Release v0.3.0-rc.2（首个预发布）
+
+- 发布页：<https://github.com/deepseekv41flash/hd2-bluecoin-case/releases/tag/v0.3.0-rc.2>（tag `v0.3.0-rc.2`，标记 `pre-release`，不是稳定正式版）。发布说明持久保存在仓库 `docs/releases/v0.3.0-rc.2.md`，含下载选择、命令与风险边界。
+- Release assets（四件）：
+
+| 资产 | 字节数 | SHA-256 | 说明 |
+|---|---:|---|---|
+| `hd2-bluecoin-case-0.3.0-rc.2-windows-x64-portable.zip` | 17,533,068 | `ac782b7240db95ccaa782dbdfd5b43d74eb9a7739857ab98806066a122491461` | 合并便携包；与 §8.3–8.5 live 验证的 ZIP 同一文件/同一哈希，未重打包 |
+| `hd2-bluecoin-case-0.3.0-rc.2-windows-x64-cli.zip` | 15,214,659 | `3d60f981bf1e7bd677d49f282f4fc5a1cc56554fe970f384e0f745444db90239` | CLI-only；980 entries |
+| `hd2-bluecoin-case-0.3.0-rc.2-windows-x64-gui.zip` | 15,400,393 | `0c452b6d6399c51307d7a8d490021d595b9a15708f8cf99fbb795f2e217d06b5` | GUI-only；980 entries |
+| `SHA256SUMS.txt` | 三行 SHA-256 清单 | — | 覆盖以上三个 ZIP |
+
+- **分包制作方式（发布打包，不改产品代码）**：从已验证的 `dist/HD2 BlueCoin Case`（`BUILD_INFO` commit `59748bf`、clean tree）读取 980 个文件；CLI-only 省略顶层 `HD2 BlueCoin Case.exe`，GUI-only 省略顶层 `hd2-bluecoin.exe`；各自保留对应 exe、同一 `_internal/`、许可/文档，并增加顶层 `EDITION.txt` 说明该版本只含哪个入口。两个 ZIP 均 980 entries、无 `.pem/.key/.pfx/.p12/.token` 或 session token 文件名；对应 exe 与 `_internal` 文件字节直接取自原构建，无重新编译/替换。合并 ZIP 保留原 SHA-256 `ac782b…1461`。
+- **分包离线冒烟（从最终 ZIP 重新解压到临时目录）**：
+  - CLI-only：`hd2-bluecoin.exe --version` 返回 `hd2-bluecoin 0.3.0-rc.2`；用合成 token/keyblock 执行 `redeem --json` 得到 `mode=dry-run`、3 个活动、`max_requests=3`，输出不含 synthetic token；`capture --out` 指向安装目录内被拒绝（exit 2、未写文件）。
+  - GUI-only：真实启动窗口 exe 的 smoke 模式，退出 0、`ok=true`、`app_version=0.3.0-rc.2`、`phase=start`、`root_children=1`、`system_level=ready`；`--internal-privileged-helper arm --state-file <目录外>` 返回 1 且结果 `ok=false`、错误为 “outside the approved capture directory”。这些是离线检查，没有 UAC/真实网络；完整 live 由合并包的相同 exe 字节覆盖。
+- **发布后核对**：Release API/资产下载校验（API digest、asset bytes、下载后 SHA-256）记录在最终收尾提交的文档或交接中；构建提交、tag 与最终文档 HEAD 的关系以 `git log`/GitHub Release 为准。

@@ -4,12 +4,12 @@
 
 0.2.0 起，产品有两种形态：
 
-- **Windows x64 便携包（onedir ZIP，无需安装 Python/Git）**：图形界面 `HD2 BlueCoin Case.exe` + 命令行 `hd2-bluecoin.exe` 共用 `_internal/`。当前由 [`tools/build_portable.py`](tools/build_portable.py) 本地构建；**尚未发布 GitHub Release，未做 Authenticode 签名**。
+- **Windows x64 便携包（onedir ZIP，无需安装 Python/Git）**：图形界面 `HD2 BlueCoin Case.exe` + 命令行 `hd2-bluecoin.exe` 共用 `_internal/`。已在 GitHub 发布首个预发布版 **[v0.3.0-rc.2](https://github.com/deepseekv41flash/hd2-bluecoin-case/releases/tag/v0.3.0-rc.2)**，附带合并便携包，以及可单独下载的 CLI-only / GUI-only 压缩包与 `SHA256SUMS.txt`。由 [`tools/build_portable.py`](tools/build_portable.py) 构建；**未做 Authenticode 签名**。
 - **源码 / pip 安装**：`python -m hd2bluecoin ...` 保留给自动化、高级用户与测试；也可 `python -m hd2bluecoin.gui` 或安装后的 `hd2-bluecoin-gui`。
 
-> **版本状态（0.3.0-rc.2，2026-12-30）**：在 `0.3.0-rc.1` 基础上修复抓包时反复出现的 Windows Defender 防火墙询问。冻结 exe 的提权助手现在会在中继绑定非回环地址**之前**，为当前 exe 添加一条窄入站规则（仅此程序、TCP 443），随后才临时修改 hosts 与 CA 信任；因此不再由 Windows 另弹防火墙询问，也不依赖或破坏参考抓包工具的规则。该规则在正常收尾后保留（原因与移除命令见下文“Windows 防火墙规则”）；源码模式不添加规则。`0.3.0-rc.1` 已完成的 180 秒排空、重复发包和限流观测保持不变。rc.2 的冻结构建与实机记录见 [docs/evidence.md](docs/evidence.md) §8。
+> **版本状态（0.3.0-rc.2，2026-12-30）**：在 `0.3.0-rc.1` 基础上修复抓包时反复出现的 Windows Defender 防火墙询问。冻结 exe 的提权助手现在会在中继绑定非回环地址**之前**，为当前 exe 添加一条窄入站规则（仅此程序、TCP 443），随后才临时修改 hosts 与 CA 信任；因此不再由 Windows 另弹防火墙询问，也不依赖或破坏参考抓包工具的规则。该规则在正常收尾后保留（原因与移除命令见下文“Windows 防火墙规则”）；源码模式不添加规则。`0.3.0-rc.1` 已完成的 180 秒排空、重复发包和限流观测保持不变。rc.2 的冻结构建与实机记录见 [docs/evidence.md](docs/evidence.md) §8；已发布预发布版 [v0.3.0-rc.2](https://github.com/deepseekv41flash/hd2-bluecoin-case/releases/tag/v0.3.0-rc.2)。
 >
-> **0.3.0-rc.1 功能与验证背景**：在 0.2.0-rc.1 的结构化抓包/薄 GUI/便携包基础上，本版加入受控多轮重复发包与抓包后连接收尾。源码 live：① 同一 token 跨独立 CLI 进程复用，多轮 6/6 条 HTTP 200 / `SignatureValid` / rewarded；② 自有测试号顺序请求实测：连续 9 条成功后第 10 条 HTTP 429，空闲约 69–75 秒后恢复，因此多轮默认轮间冷却定为 25 秒、遇 429 立即停止且不重试；③ 抓包收尾用排空 + TLS `close_notify`：10 秒和 60 秒宽限均曾在冻结/源码实机过场后出现 `Error: 7`，说明不够覆盖启动/登录；最终 **180 秒默认宽限**在源码实机 `waited=181.105s graceful_closed=1 force_closed=0`，CUA 截图显示游戏已在飞船菜单且 20 秒后仍稳定。**仍未做**：无 Python 干净 VM 手工全流程、真实鼠标逐按钮点击（CUA 对 GUI 访问授权超时；GUI live 由自测控制器自动回答确认框）、代码签名、GitHub Release 或自动更新。详见 [docs/evidence.md](docs/evidence.md) §7；历史 0.2.0 记录见 §5。
+> **0.3.0-rc.1 功能与验证背景**：在 0.2.0-rc.1 的结构化抓包/薄 GUI/便携包基础上，本版加入受控多轮重复发包与抓包后连接收尾。源码 live：① 同一 token 跨独立 CLI 进程复用，多轮 6/6 条 HTTP 200 / `SignatureValid` / rewarded；② 自有测试号顺序请求实测：连续 9 条成功后第 10 条 HTTP 429，空闲约 69–75 秒后恢复，因此多轮默认轮间冷却定为 25 秒、遇 429 立即停止且不重试；③ 抓包收尾用排空 + TLS `close_notify`：10 秒和 60 秒宽限均曾在冻结/源码实机过场后出现 `Error: 7`，说明不够覆盖启动/登录；最终 **180 秒默认宽限**在源码实机 `waited=181.105s graceful_closed=1 force_closed=0`，CUA 截图显示游戏已在飞船菜单且 20 秒后仍稳定。**当时仍未做**：无 Python 干净 VM 手工全流程、真实鼠标逐按钮点击（CUA 对 GUI 访问授权超时；GUI live 由自测控制器自动回答确认框）、代码签名、正式发布或自动更新；首个 GitHub 预发布版后来由 v0.3.0-rc.2 提供。详见 [docs/evidence.md](docs/evidence.md) §7；历史 0.2.0 记录见 §5。
 >
 > **0.3.0-rc.2 冻结包（commit `59748bf`，ZIP SHA-256 `ac782b7240db95ccaa782dbdfd5b43d74eb9a7739857ab98806066a122491461`，未签名）**：从干净树构建，123 项 unittest 与冻结离线 smoke 通过。解压到此前没有任何规则的**全新路径**（提取前该路径 raw/custom 规则 0；全机原有 hd2proxy/本产品旧路径的自动询问规则 22 条）：
 > - **冻结 CLI live**：`capture --launch-game --timeout 180` 退出 0，224.988 s；日志确认最小规则先于本地 CRL/中继启动；`cleanup helper: hosts_clean=True cert_removed=True`，`drain: drained=False waited=181.525s graceful_closed=2 force_closed=0`，`cleanup complete`。CUA 截图在排空期间及抓包返回后约 100 s 均为飞船菜单、无 Error，游戏 Responding。
@@ -47,7 +47,26 @@
 
 ### 方式一：Windows 便携包（无需 Python/Git）
 
-当前本轮只在源码树 `dist/` 产出本地构建与 `SHA256SUMS.txt`（未发布到 GitHub Release）。在已装 Python 3.11+、`cryptography>=42`、PyInstaller 的构建机上执行：
+最新（也是目前唯一的）预发布版是 **[v0.3.0-rc.2](https://github.com/deepseekv41flash/hd2-bluecoin-case/releases/tag/v0.3.0-rc.2)**。在 Release 的 Assets 中按需要下载：
+
+- `hd2-bluecoin-case-0.3.0-rc.2-windows-x64-portable.zip`：**合并便携包（推荐）**，同时有 CLI 与 GUI；此 ZIP 与实机验证的最终包逐字节相同。
+- `hd2-bluecoin-case-0.3.0-rc.2-windows-x64-cli.zip`：**CLI-only 版**，解压后只有 `hd2-bluecoin.exe`（以及共享 `_internal/`、许可/文档和 `EDITION.txt`），适合命令行/自动化。
+- `hd2-bluecoin-case-0.3.0-rc.2-windows-x64-gui.zip`：**GUI-only 版**，解压后只有 `HD2 BlueCoin Case.exe`（以及共享 `_internal/`、许可/文档和 `EDITION.txt`），适合只用图形界面的用户。
+- `SHA256SUMS.txt`：三个 ZIP 的 SHA-256 清单。
+
+CLI-only 与 GUI-only 是由同一份已验证的 clean-tree 便携构建目录派生的分包：仅省去另一个 exe，并分别通过离线冒烟（CLI 版本/预演/受保护输出；GUI 的 Tk 初始化、版本和 helper 外部 state 拒绝）。SHA-256：
+
+```text
+0c452b6d6399c51307d7a8d490021d595b9a15708f8cf99fbb795f2e217d06b5  hd2-bluecoin-case-0.3.0-rc.2-windows-x64-gui.zip
+3d60f981bf1e7bd677d49f282f4fc5a1cc56554fe970f384e0f745444db90239  hd2-bluecoin-case-0.3.0-rc.2-windows-x64-cli.zip
+ac782b7240db95ccaa782dbdfd5b43d74eb9a7739857ab98806066a122491461  hd2-bluecoin-case-0.3.0-rc.2-windows-x64-portable.zip
+```
+
+下载后先核对：`Get-FileHash .\<下载的ZIP名> -Algorithm SHA256`。**构建未签名**，SmartScreen 或安全软件可能提示未知发布者；请只从本仓库 GitHub Releases 或你信任的本地构建获取，并核对 SHA-256。解压后目录内 `PORTABLE_README.txt` 有快速说明，`THIRD_PARTY_NOTICES.txt` 与 `licenses/` 是第三方组件声明。发布说明见 [docs/releases/v0.3.0-rc.2.md](docs/releases/v0.3.0-rc.2.md)。
+
+#### 自行本地构建（开发者）
+
+`tools/build_portable.py` 默认只生成合并便携包；Release 的 CLI/GUI 分包来自同一已验证便携目录，不要求重新运行 PyInstaller。本地重新构建需 Python 3.11+、`cryptography>=42`、PyInstaller：
 
 ```powershell
 python -m pip install ".[build]"
@@ -60,7 +79,6 @@ python tools/build_portable.py
 - `dist\hd2-bluecoin-case-0.3.0-rc.2-windows-x64-portable.zip`；
 - `dist\SHA256SUMS.txt`。
 
-拿到 ZIP 后先核对校验值：`Get-FileHash .\hd2-bluecoin-case-0.3.0-rc.2-windows-x64-portable.zip -Algorithm SHA256`。**目前构建未签名**，SmartScreen 或安全软件可能提示未知发布者；请只从项目官方渠道获取，并核对 SHA-256。解压后目录内 `PORTABLE_README.txt` 有快速说明，`THIRD_PARTY_NOTICES.txt` 与 `licenses/` 是第三方组件声明。
 
 #### 图形界面流程（推荐普通用户）
 
@@ -221,6 +239,6 @@ python -m hd2bluecoin redeem --token-file $token --passes 3 --confirm-send --out
 - **只有测试号**：三活动奖励请求可能被风控/封禁/回收；作者不承担账号或数据后果。
 - **不提交真实材料**：真实 token、生产 keyblock、原始抓包/账号 ID、私有日志都不在本仓。提交前可运行 [`tools/check_hygiene.py`](tools/check_hygiene.py)，它支持 `--secrets` 读取仓外 denylist，但只是启发式护栏。误提交处置见 [SECURITY.md](SECURITY.md)。
 - **便携包与第三方组件**：便携包包含 Python 运行时、Tcl/Tk、cryptography/cffi/bcrypt 等编译组件与 PyInstaller 启动器；对应许可原文在包内 `THIRD_PARTY_NOTICES.txt` 与 `licenses/`。GPLv3 下对外分发衍生二进制时须同时履行对应源码提供等义务；不要打包游戏 exe、真实 keyblock 或他人闭源工具。
-- **未签名/未发布**：0.3.0-rc.2 的本地构建未做代码签名、也没有更新提示或自动更新；通过官方渠道获取并用 SHA-256 核对，是当前唯一的分发校验手段。
+- **未签名/预发布**：已发布 GitHub 预发布版 v0.3.0-rc.2，但未做代码签名、也没有更新提示或自动更新；只从本仓库 GitHub Releases 或可信本地构建获取并用 SHA-256 核对，是当前唯一的分发校验手段。
 
 本仓是 **GPL-3.0-only**（见 [LICENSE](LICENSE)）。它把作者 MIT 研究仓 [`hd2-signature-lab`](https://github.com/deepseekv41flash/hd2-signature-lab) 中的签名/取块思路改写为独立产品实现，并在本仓以 GPLv3 发布；上游研究仓保持 MIT 和其研究边界不变。GPL 允许收费，也要求分发衍生软件时履行源码提供等义务，不是反商业限制或技术防护。离线测试、冻结冒烟与历史实机结果见 [docs/evidence.md](docs/evidence.md)。
