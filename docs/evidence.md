@@ -231,6 +231,7 @@
 - ZIP：`hd2-bluecoin-case-0.3.0-rc.2-windows-x64-portable.zip`，16.7 MiB、980 entries，**SHA-256 `ac782b7240db95ccaa782dbdfd5b43d74eb9a7739857ab98806066a122491461`**，`dist/SHA256SUMS.txt` 一致。
 - 解压后 `BUILD_INFO.txt`：version `0.3.0-rc.2`、git_commit `59748bf96fab28d057d405543112ea091442d043`、`source_tree_dirty: no`、Python 3.13.9、PyInstaller 6.16.0、onedir、`code_signing: unsigned`、`live_validated: no (offline smoke only for this frozen build)`（该字段只描述构建时离线冒烟；live 结果由本节补记，不改写 ZIP）。
 - 构建脚本从干净树运行 123 项 unittest、生成 CLI `hd2-bluecoin 0.3.0-rc.2` 与 GUI，完成冻结 CLI/GUI 离线 smoke（版本、dry-run、非法输入、受保护 `--out`、两 exe helper 校验、GUI 初始化）及 ZIP 解压后的版本+dry-run 冒烟。
+- **CI**：首次 push（`74b0020`，产品代码与构建提交 `59748bf` 相同）的 GitHub Actions `windows` 仅在新测试 `test_firewall_rule_name_is_stable_and_path_specific` 失败：GitHub runner 的临时目录含 8.3/别名，未解析路径与 `.resolve()` 后路径哈希不同；这是测试对临时路径的假设，不是产品缺陷（产品 `_ensure_firewall_rule` 本来就以已解析的 `sys.executable` 计算规则名）。提交仅测试修正 `f815d12`：用已解析路径做词法 `.` 规范化对照与另一路径差异校验，不假定临时目录无别名；随后 Actions run [52580887451](https://github.com/deepseekv41flash/hd2-bluecoin-case/actions/runs/52580887451) 在 `f815d12` 上 `success`（Unit tests、Compile all、Hygiene guard、Whitespace check 全通过）。测试修正未改产品源码，故已验证的 ZIP/构建指纹不需重建、仍为 `ac782b…1461`。
 
 ### 8.4 冻结 CLI live：全新路径、无旧规则、无额外询问
 

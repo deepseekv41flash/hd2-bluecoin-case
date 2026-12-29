@@ -40,6 +40,7 @@
 - **冻结 GUI**：env-gated `LiveTestController`（非手工鼠标）从无游戏运行状态启动最终 GUI；armed 3.83 s，`capture_outcome` `hosts_clean/cert_removed/drain_complete=true, elapsed=226.224, drain_seconds=180.422, graceful_closed=1, force_closed=0, token_length=36, token_sha8=0a9d880b`；1 轮 3/3 条 HTTP 200/SignatureValid/accepted/rewarded，`token_cleared=true`、warnings 空、退出0、reset 后状态 ready；结束后约 46 s CUA 截图飞船菜单且 Responding。
 - **一次测试 harness 故障（不是产品失败）**：首次 GUI runner 的 `CloseMainWindow` 8s 超时后 `Stop-Process -Force` 只等2s 就判断游戏尚未退出并放弃，finally 强行终止了 armed 的 GUI，留下 hosts/CA/state。用冻结 `cleanup` 退出0自动还原（`hosts_clean=True cert_removed=True`、`stale capture cleaned`）。随后从无游戏进程状态重试，GUI 的打开游戏按钮启动成功，完整 1 轮 live 通过。此故障与恢复记入 evidence §8.5。
 - **最终清理**：只删除本次临时解压路径的2条 `HD2 BlueCoin Case` 规则（通过管理员提权的私有清理脚本；非提权 PowerShell 被 Windows 拒绝属预期）。最终 raw 回到 921、该路径0、custom=0、旧自动询问规则仍22；hosts 标记无、state无、products端口无监听、私有 CLI token无、`inspect_system_status()=ready`，游戏保持运行（PID 33980 Responding）。测试规则未残留；文档与私有证据均无真实 token/签名。
+- **实际 CI 与测试修正**：首次远端 run `52580598422`（head `74b0020`，产品代码同构建提交 `59748bf`）只在新增的路径哈希测试失败，原因是 GitHub runner 的临时目录有 8.3/别名，测试误把未解析路径与 `.resolve()` 后路径比较；产品实际始终用已解析 exe 计算哈希，非产品缺陷。仅测试修正提交 `f815d12`（已解析路径词法规范化对照）后，run `52580887451` 的 Unit tests / Compile all / Hygiene guard / Whitespace check 全绿。ZIP 仍是 `59748bf` 干净树产物，不需重建。
 - **限制/下一步**：GUI live 是控制器自动跑真实冻结 exe/处理函数，不是人工鼠标；无 Python 干净VM、代码签名、GitHub Release、自动更新仍未做。本轮未再测多轮（rc.1 已验证2轮）；新规则只抑制交互式控制台 Defender 对本机 TCP443 的询问，不外推到 RDP 远程会话/组织策略/第三方防火墙。若要发布，先推 docs/evidence 并看 CI，再考虑 tag/Release。
 
 ### 后续注意（不要回退）
