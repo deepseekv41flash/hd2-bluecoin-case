@@ -2,6 +2,29 @@
 
 本项目遵循语义化版本风格的 `X.Y.Z[-alpha.N]`；新功能先进入 alpha，实机验证后转 rc，稳定后转正式版。
 
+## 0.2.0-rc.1 — 2026-12-30
+
+### Validation / promotion
+
+- 在作者自有测试号上完成实机验证（用户明确授权，2026-12-30）：
+  - **冻结 CLI**（与 rc.1 同核心的 `0.2.0-alpha.1` 构建）：关闭运行中的游戏后执行 `capture --launch-game --timeout 180`；armed 后由 Steam URI 自动启动游戏，成功抓到 token；自动清理 `hosts_clean=True`、`cert_removed=True`，hosts/根存储/443/8080/capture state 独立检查干净。随后 `redeem --confirm-send` 一次 pass 3/3 全部 HTTP 200、`SignatureValid`、rewards：`2140130854` → `2254107389 × 10`；`170839374` → `1276729503 × 2`、`2398121714 × 2`；`1967761220` → `3608481516 × 100`。已删 token 文件。
+  - **冻结 GUI**（`0.2.0-rc.1`，由环境变量门控的 `LiveTestController` 驱动真实 Tk 事件循环和按钮处理函数）：ready → 开始抓取 → armed（1.9s 内）→ 外部 runner 优雅关闭旧游戏 → GUI “打开游戏”经 Steam 重启 → 抓到 token → 预演（512B keyblock、三活动）→ 自测控制器把确认对话框回答为“是”→ 一次 3/3 全 200/`SignatureValid`/rewards → “完成”清内存会话（`token_cleared=True`）→ 正常退出 0；清理结果 `hosts_clean=True`、`cert_removed=True`，`system_level_after_reset=ready`，warnings 空。
+  - 两条链之后独立核验 hosts 无映射、根存储无临时 CA、443/8080 无监听、capture state 无残留；无 token 文件残留。
+- 抓包后游戏端出现 transient Error 56（与 0.1.0 live 记录一致），清理状态独立检查为干净。
+
+### Added
+
+- 新增仅构建验证用的 GUI 实机自测钩子（`hd2bluecoin/gui_live_test.py`，`gui.main()` 中由 `HD2_BLUECOIN_GUI_LIVE_TEST_FILE` 启用）：按与按钮相同的处理函数驱动 `开始抓取 → armed（等待外部 gate 文件）→ 打开游戏 → 预演 → 确认发送 → 结果 → 完成`，自动回答确认对话框为“是”，写脱敏状态 JSON；普通用户不要设置该变量。
+
+### Changed
+
+- 版本从 `0.2.0-alpha.1` 升至 `0.2.0-rc.1`（实机验证通过后的候选版）。
+- README / SECURITY / evidence / HANDOFF / PORTABLE_README 同步实机结果、限制与自测钩子说明。
+
+### Limits
+
+- 无 Python 干净 VM 手工走查仍未做；GUI 实机由内部自测控制器驱动，未做真实鼠标点击或真实确认对话框点击（CUA 访问授权超时）；未签名、未发布 GitHub Release、无自动更新。CLI 与 GUI 各一次真实 pass，未重试。
+
 ## 0.2.0-alpha.1 — 2026-12-29
 
 ### Added

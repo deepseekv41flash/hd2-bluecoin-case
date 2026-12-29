@@ -2,12 +2,12 @@
 
 《HELLDIVERS 2》**自带抓包与 ActivityV2 奖励客户端的最小 GPLv3 产品实现**，也是研究仓 [`deepseekv41flash/hd2-signature-lab`](https://github.com/deepseekv41flash/hd2-signature-lab) 的应用案例。
 
-0.2.0-alpha.1 起，产品有两种形态：
+0.2.0-rc.1 起，产品有两种形态：
 
 - **Windows x64 便携包（onedir ZIP，无需安装 Python/Git）**：图形界面 `HD2 BlueCoin Case.exe` + 命令行 `hd2-bluecoin.exe` 共用 `_internal/`。当前由 [`tools/build_portable.py`](tools/build_portable.py) 本地构建；**尚未发布 GitHub Release，未做 Authenticode 签名**。
 - **源码 / pip 安装**：`python -m hd2bluecoin ...` 保留给自动化、高级用户与测试；也可 `python -m hd2bluecoin.gui` 或安装后的 `hd2-bluecoin-gui`。
 
-> **版本状态（0.2.0-alpha.1）**：新增的便携打包、冻结 exe 与 Tkinter GUI 只做过**离线冒烟与 mock 测试**，还没有在真实测试号上验证冻结版/GUI 的抓包、UAC 与发送链。0.1.0 的实机成功记录见 [docs/evidence.md](docs/evidence.md)；那次实机早于本版对抓包编排的改动，也没测冻结版/GUI。请不要把“CLI 内核曾在 0.1.0 实机通过”当作对当前冻结版/GUI 的实机保证。
+> **版本状态（0.2.0-rc.1，2026-12-30）**：便携打包、冻结 exe、Tkinter GUI、抓包取消/进度/结构化错误已完成离线验证，并在作者自有测试号上完成两条受控实机链：冻结 `0.2.0-alpha.1` CLI（`capture --launch-game` → 自动清理 → 一次 3/3 HTTP 200 `SignatureValid` rewards）与冻结 `0.2.0-rc.1` GUI（经环境变量门控的自测控制器驱动真实 Tk 事件循环与同一批按钮处理函数，外部 runner 在 armed 后关闭旧游戏，自测控制器自动回答“确认发送”对话框；抓到 token → 预演 → 一次 3/3 rewards → “完成”清内存会话 → 正常退出）。两条链结束后都独立核验 hosts、根存储、443/8080 与 capture state 干净。**仍未做**：无 Python 干净 VM 手工全流程、真实鼠标/键盘逐按钮点击（CUA 对 GUI 的访问授权超时；确认对话框由自测控制器自动回答）、代码签名、GitHub Release 或自动更新。0.1.0 的实机记录见 [docs/evidence.md](docs/evidence.md)；请勿把自动自测等同于手工 GUI 走查或对未来的保证。
 >
 > **高风险、仅测试账号。** 本工具会临时更改系统 hosts 与本机根证书信任（正常退出/超时会自动恢复），也会让服务器向当前账号发放奖励；可能违反游戏服务条款并导致封号、奖励回收或其他账号处置。作者只在**自有测试账号**上实测。不要在主账号、别人的账号或生产环境运行。本项目与 Arrowhead Game Studios、Sony Interactive Entertainment 或 Steam 无关，未获其认可。
 
@@ -30,7 +30,7 @@
 - 不包含游戏内存读写、进程注入、修改游戏文件、反作弊绕过或驱动；抓包是网络层 TLS 中继，token 不是从进程内存取的。
 - 不发送 `/api/Operation/Mission/end` 假结算，不构造任意奖励字段；奖励由服务器按活动配置决定。
 - 没有无限循环、重试、并发、批量参数、任意活动 ID 参数或持久化 token。每次 `redeem` 最多 3 条；重复执行须由用户再次显式调用。
-- 0.2.0-alpha.1 没有自动更新、版本检查或代码签名；`capture` 是 Windows 专用（UAC、Schannel、Windows 证书存储、hosts），冻结包目标为 Windows 10/11 x64。
+- 0.2.0-rc.1 没有自动更新、版本检查或代码签名；`capture` 是 Windows 专用（UAC、Schannel、Windows 证书存储、hosts），冻结包目标为 Windows 10/11 x64。
 
 > **继续开发与维护**：模块地图、抓包清理不变量、实测边界、便携构建、验证结果与剩余路线见 [docs/HANDOFF.md](docs/HANDOFF.md)。
 
@@ -48,23 +48,25 @@ python tools/build_portable.py
 构建脚本依次做：版本一致性检查 → 95 项 unittest → 生成图标 → PyInstaller onedir（CLI + 窗口 GUI）→ 复制 LICENSE/说明/第三方声明 → 冻结离线冒烟 → ZIP → SHA-256 → 解压后再冒烟。产物：
 
 - `dist\HD2 BlueCoin Case\`：便携目录；
-- `dist\hd2-bluecoin-case-0.2.0-alpha.1-windows-x64-portable.zip`；
+- `dist\hd2-bluecoin-case-0.2.0-rc.1-windows-x64-portable.zip`；
 - `dist\SHA256SUMS.txt`。
 
-拿到 ZIP 后先核对校验值：`Get-FileHash .\hd2-bluecoin-case-0.2.0-alpha.1-windows-x64-portable.zip -Algorithm SHA256`。**目前构建未签名**，SmartScreen 或安全软件可能提示未知发布者；请只从项目官方渠道获取，并核对 SHA-256。解压后目录内 `PORTABLE_README.txt` 有快速说明，`THIRD_PARTY_NOTICES.txt` 与 `licenses/` 是第三方组件声明。
+拿到 ZIP 后先核对校验值：`Get-FileHash .\hd2-bluecoin-case-0.2.0-rc.1-windows-x64-portable.zip -Algorithm SHA256`。**目前构建未签名**，SmartScreen 或安全软件可能提示未知发布者；请只从项目官方渠道获取，并核对 SHA-256。解压后目录内 `PORTABLE_README.txt` 有快速说明，`THIRD_PARTY_NOTICES.txt` 与 `licenses/` 是第三方组件声明。
 
 #### 图形界面流程（推荐普通用户）
 
 1. **先完全退出游戏**（如果正在运行）；已有连接不会切换到本地中继。
 2. 双击 `HD2 BlueCoin Case.exe`。启动状态卡会只读检查：是否留有上次抓取 state、hosts 是否有冲突映射、根存储是否有本工具临时 CA。有遗留会先引导点“清理残留”。
 3. 点击**开始抓取会话**，UAC 弹窗选择“是”。界面说明会临时修改 hosts 与受信任根存储；界面持续显示阶段，并有“取消抓取并恢复网络”。
-4. 界面显示**已就绪**后，按提示：若游戏在运行先完全退出 → 点“打开游戏（Steam）”（或自己从 Steam 重启）→ 登录你自己的测试账号并进入大厅/游戏等待。`打开游戏（Steam）` 与 CLI 的 `--launch-game` 使用同一 Steam URI；**该分支仍未单独实机验证**。
+4. 界面显示**已就绪**后，按提示：若游戏在运行先完全退出 → 点“打开游戏（Steam）”（或自己从 Steam 重启）→ 登录你自己的测试账号并进入大厅/游戏等待。`打开游戏（Steam）` 与 CLI 的 `--launch-game` 使用同一 Steam URI；该分支已在 2026-12-30 的冻结 CLI/GUI 实机验证中通过（GUI 部分由自测控制器调用同一按钮处理函数，不是手工鼠标点击）。
 5. 成功后状态显示 hosts 已还原、临时 CA 已移除、中继已停止；随后自动读取本机游戏 exe 生成预演。读取失败时可手动选择 `bin\helldivers2.exe`；版本布局不匹配时会明确提示尚未适配，不会发送请求。
 6. 预演页显示打码会话（长度 36 + sha8）、三个活动顺序和规则。点击**确认发送一次（最多 3 条）**后还会弹出一个**默认“否”**的确认框；确认前不联网。
 7. 结果页逐项显示 HTTP、HashStatus、accepted、rewarded、`mixId × amount` 与首败/空奖励即停的原因；不会自动重试或补发。“完成”会清除内存里的会话与签名材料。
 8. **“清理残留”始终在底部**：清理会验证并还原 hosts、移除临时 CA、停止本地服务；清理未完成前窗口会阻止直接退出（关窗会先尝试取消并清理）。
 
 底部“诊断”可展开日志，并可“保存脱敏诊断…”为 JSON；默认不含 token、`X-Signature`、请求字段、账号 ID、原始响应或 keyblock（同时把外网 IP 与用户目录替换为占位符）。
+
+> 发布验证专用：设置 `HD2_BLUECOIN_GUI_LIVE_TEST_FILE` 时，`gui.main()` 会启用仅用于构建验证的自测控制器（`hd2bluecoin/gui_live_test.py`）；它按“开始抓取 → armed 后等待外部关游戏 → 打开游戏 → 预演 → 确认发送（自动回答对话框为是）→ 结果 → 完成”的顺序调用与按钮相同的处理函数，并写出脱敏状态 JSON。普通用户请勿设置此变量；默认启动不会加载它。
 
 便携包里的命令行：
 
@@ -109,7 +111,7 @@ python -m hd2bluecoin capture --out $token --launch-game --timeout 180
 3. 启动 `127.0.0.1:<crl端口>` CRL HTTP 与 `<本机IP>:443` TLS 中继；不占公网。
 4. 弹出一次 UAC，由提权助手安装临时 CA 到 `LocalMachine\Root` 并追加 hosts 行；任意一步失败会回滚并报告。
 5. 显示 `armed` 后（带 `--launch-game` 时会请求 `steam://rungameid/553850`）启动/重启测试号并正常登录；游戏发起新的 API TLS 连接后，中继提取第一个 Stingray `Authorization: session <UUID>`。
-6. 先执行提权 `disarm`：移除 `# hd2-bluecoin-case` hosts 行并验证没有活动映射，再删除临时 CA 信任；只有 hosts 验证干净后才停中继并删私有证书/状态。**如果 hosts 无法恢复，中继会故意保持运行，避免游戏 API 变成无监听的连接黑洞**；按提示重试 `cleanup`。0.2.0-alpha.1 起，如果 UAC 根本未启动（`ElevationNotStarted`）且 hosts 经独立复核仍干净，会跳过多余的第二次清理 UAC；其余情况仍保守重试清理。
+6. 先执行提权 `disarm`：移除 `# hd2-bluecoin-case` hosts 行并验证没有活动映射，再删除临时 CA 信任；只有 hosts 验证干净后才停中继并删私有证书/状态。**如果 hosts 无法恢复，中继会故意保持运行，避免游戏 API 变成无监听的连接黑洞**；按提示重试 `cleanup`。0.2.0 起，如果 UAC 根本未启动（`ElevationNotStarted`）且 hosts 经独立复核仍干净，会跳过多余的第二次清理 UAC；其余情况仍保守重试清理。
 7. 成功后显示 token 长度与 sha8，并把 36 字符 UUID 写入 `--out`（默认 `%LOCALAPPDATA%\HD2BlueCoinCase\session_token.txt`）。`--out` 不允许位于源码仓库、冻结安装目录或其 `_internal` 资源目录内。
 
 > **抓包后游戏可能弹一次网络错误**：抓包成功时游戏仍持有经过中继的连接；中继停止会关闭这些连接，因此可能弹出类似 `ERROR ... Error: 56 ... communicate with our server. Try again` 的瞬时提示。另需注意：Error 56 是通用的接收/连接中断类错误，也可能来自上游或跨境链路偶发故障（实测中游戏随后自行恢复连接）。这只是可能的瞬时副作用，不能据此认定系统未清理。此时可先点 **Retry** 或稍等；同时确认 hosts、CA 与 443 端口已经恢复（`cleanup`/状态检查）。它不影响已保存的 token。
@@ -140,6 +142,12 @@ python -m hd2bluecoin redeem --token-file $token --confirm-send `
 成功退出码 0 且 `result: ok=True`；HTTP/业务/网络不满足退出 1 并给出停止原因；输入错误退出 2 且未联网。`--json` 只输出机器可读 JSON。
 
 **0.1.0 实测（2026-12-29，作者自有测试号，CLI 内核）**：用内置 `capture` 独立抓到当前会话 token，随后 `redeem --confirm-send` 一次通过 3 条请求全部 HTTP 200、`HashStatus: SignatureValid`，全部返回奖励（`2140130854` → `2254107389 × 10`；`170839374` → `1276729503 × 3`、`2398121714 × 3`；`1967761220` → `3608481516 × 100`）。同一天更早一次独立调用中，中间活动返回过各 `1`。**奖励数量/是否继续可领由服务端决定**；本工具不保证固定收益、重复领取上限、当前或未来 build 仍可用，也没有独立核对游戏内余额/持久化。完整记录见 [docs/evidence.md](docs/evidence.md)。
+
+**0.2.0-rc.1 实测（2026-12-30，作者自有测试号）**：
+
+- 冻结 CLI（与 rc.1 同核心的 `0.2.0-alpha.1` 构建）：关闭运行中的游戏后执行 `capture --launch-game --timeout 180`，armed 后由 Steam URI 自动重新启动游戏并抓到 token；自动清理后 hosts/CA/端口/state 均干净。随后 `redeem --confirm-send` 一次 pass 3/3 全部 HTTP 200、`SignatureValid`、有 rewards：`2140130854` → `2254107389 × 10`；`170839374` → `1276729503 × 2`、`2398121714 × 2`；`1967761220` → `3608481516 × 100`。原始 token 文件已删除，私有报告仅留仓外。
+- 冻结 GUI（`0.2.0-rc.1`，环境变量门控自测控制器）：状态 ready → 开始抓取 → armed（1.9s 内）→ 外部 runner 优雅关闭旧游戏 → GUI “打开游戏”按钮经 Steam 重新启动 → 抓到 token（清理结果 `hosts_clean=True`、`cert_removed=True`）→ 预演（512B keyblock、三活动）→ 自测控制器自动回答确认对话框“是”→ 一次 3/3 全 200 / `SignatureValid` / rewards（同上）→ “完成”清除内存会话（`token_cleared=True`）→ 正常退出 0；清理后状态 ready。
+- 限制：GUI 实机链不是手工鼠标点击，也没有真实显示“确认发送”弹窗（由自测控制器自动回答）；尚未在无 Python 干净 VM 手工走查，也未签名发布。完整聚合结果与限制见 [docs/evidence.md](docs/evidence.md)。
 
 ## 命令与参数
 
@@ -181,6 +189,6 @@ python -m hd2bluecoin redeem --token-file $token --confirm-send `
 - **只有测试号**：三活动奖励请求可能被风控/封禁/回收；作者不承担账号或数据后果。
 - **不提交真实材料**：真实 token、生产 keyblock、原始抓包/账号 ID、私有日志都不在本仓。提交前可运行 [`tools/check_hygiene.py`](tools/check_hygiene.py)，它支持 `--secrets` 读取仓外 denylist，但只是启发式护栏。误提交处置见 [SECURITY.md](SECURITY.md)。
 - **便携包与第三方组件**：便携包包含 Python 运行时、Tcl/Tk、cryptography/cffi/bcrypt 等编译组件与 PyInstaller 启动器；对应许可原文在包内 `THIRD_PARTY_NOTICES.txt` 与 `licenses/`。GPLv3 下对外分发衍生二进制时须同时履行对应源码提供等义务；不要打包游戏 exe、真实 keyblock 或他人闭源工具。
-- **未签名/未发布**：0.2.0-alpha.1 的本地构建未做代码签名、也没有更新提示或自动更新；通过官方渠道获取并用 SHA-256 核对，是当前唯一的分发校验手段。
+- **未签名/未发布**：0.2.0-rc.1 的本地构建未做代码签名、也没有更新提示或自动更新；通过官方渠道获取并用 SHA-256 核对，是当前唯一的分发校验手段。
 
 本仓是 **GPL-3.0-only**（见 [LICENSE](LICENSE)）。它把作者 MIT 研究仓 [`hd2-signature-lab`](https://github.com/deepseekv41flash/hd2-signature-lab) 中的签名/取块思路改写为独立产品实现，并在本仓以 GPLv3 发布；上游研究仓保持 MIT 和其研究边界不变。GPL 允许收费，也要求分发衍生软件时履行源码提供等义务，不是反商业限制或技术防护。离线测试、冻结冒烟与历史实机结果见 [docs/evidence.md](docs/evidence.md)。

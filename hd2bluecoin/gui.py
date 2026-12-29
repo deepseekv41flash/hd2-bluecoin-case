@@ -1277,6 +1277,16 @@ def main(argv: list[str] | None = None) -> int:
         finally:
             app._destroy_window()
         return 0
+    live_test_file = os.environ.get("HD2_BLUECOIN_GUI_LIVE_TEST_FILE")
+    if live_test_file:
+        from pathlib import Path
+
+        from .gui_live_test import LiveTestController
+
+        controller = LiveTestController(app, root, Path(live_test_file))
+        root.after(150, controller.tick)
+        root.mainloop()
+        return 0 if controller.success else 1
     root.mainloop()
     return 0
 

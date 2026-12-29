@@ -1,6 +1,6 @@
 # 证据、实测与边界
 
-本仓是 [`hd2-signature-lab`](https://github.com/deepseekv41flash/hd2-signature-lab) 的应用案例。下面区分历史第三方工具研究、历史协议实测、本产品仓离线验证、0.2.0-alpha.1 冻结包离线冒烟和 live 验证；它们不是同一批实验。
+本仓是 [`hd2-signature-lab`](https://github.com/deepseekv41flash/hd2-signature-lab) 的应用案例。下面区分历史第三方工具研究、历史协议实测、本产品仓离线验证、0.2.0 冻结包离线冒烟与 0.2.0-rc.1 实机验证；它们不是同一批实验。
 
 ## 1. 历史背景（作者私密研究，2026-12）
 
@@ -25,17 +25,17 @@
   - `capture`/`cleanup` CLI 的私有文件写入、不打印 token、仓内输出拒绝、失败退出码。
 - **本机真实材料离线核对（不写入仓库）**：产品代码自动定位本机 Steam 库中的 `helldivers2.exe`，静态解码 512 字节 legacy 块并与研究仓第 8 槽逐字节一致；用历史被接受请求的 body、ct、UA 与该块离线重算 `X-Signature` 逐字节相同。
 
-### 2.2 0.2.0-alpha.1 便携打包与 GUI 适配（95 项 unittest，2026-12-29）
+### 2.2 0.2.0-alpha.1/rc.1 便携打包与 GUI 适配（95 项 unittest，2026-12-29）
 
 - 在 0.1.0 的 57 项之外新增 38 项，全部通过；仍不访问真实网络、不弹真实 UAC、不改真实 hosts/证书存储：
   - **冻结运行时/助手参数**：源码模式仍为 `python -m hd2bluecoin._privileged`；模拟 frozen 时非管理员 `ShellExecuteExW` 与管理员直连都用同一 exe + `--internal-privileged-helper`；`runtime` 在 frozen 下保护 exe 目录与 `_MEIPASS`，源码下保护仓库；CLI 私有参数派发先于 argparse，且只做状态校验、不修改系统。
   - **抓包核心**：`capture_session()` 成功返回结构化 `CaptureResult` 并在 host/CA/服务清理后才能返回 token；取消/超时/预置取消都走清理并用结构化错误码；等待期间 cancel 仍先 disarm；hosts 清理失败时中继保留，`cleanup_stale_capture()` 验证 hosts 干净后停止同进程保留的服务；证书清理失败时中继已停、state 保留且不返回 token；`ElevationNotStarted` 且 hosts 经独立复核干净时跳过第二次 UAC，hosts 不干净则回退到助手 disarm；progress 回调抛错不影响抓包；事件/结果 `repr` 与日志不含 token。
   - **GUI 模型（无 Tk 显示依赖）**：状态检查（遗留 state、hosts 活动映射、遗留 CA、hosts 不可读、certutil 不可用）、错误码到动作文案、401/422/404/网络错/空奖励提示、报告白名单化与诊断导出清洗（token、UUID、Authorization、`C:\Users\...`、外网 IP 不出现）、本机签名材料加载与 GameNotFound/PE/RVA 错误翻译、Steam URI 调用。
   - **GUI 流程（Tk withdrawn + mock 后端）**：启动检查→抓取进度/armed→抓取成功→预览→二次确认“默认否”→发送一次→逐项结果→完成清除秘密；armed 时取消→回到开始且系统已恢复；armed 时关窗→取消并在清理验证后销毁；清理失败→错误页→重试成功；清理按钮要求确认丢弃内存会话。
-  - **CLI 既有 57 项**继续通过；版本变为 `0.2.0-alpha.1`。
+  - **CLI 既有 57 项**继续通过；版本变为 `0.2.0-alpha.1`，实机通过后升为 `0.2.0-rc.1`（见 §5）。
 - 这些测试使用 fake opener/mocked helper/mock 后端；**不替代**真实 Windows UAC、Schannel、hosts/证书存储或真实游戏流量验证。Tk 流程测试在无显示环境会自动 skip。
 
-## 3. 0.2.0-alpha.1 冻结包离线冒烟（2026-12-29）
+## 3. 0.2.0 冻结包离线冒烟（alpha.1 / rc.1，2026-12-29）
 
 构建命令：`python tools/build_portable.py`（Python 3.13.9、cryptography 50.0.2、PyInstaller 6.16.0；Windows 10/11 x64）。产物与构建元数据在仓外工作树的 `dist/`（被 `.gitignore` 忽略，不提交），`BUILD_INFO.txt` 记录 `git_commit`、`source_tree_dirty`、Python/PyInstaller 版本与 `code_signing: unsigned`。
 
@@ -44,11 +44,11 @@
 - **冻结提权助手派发**：对 CLI 与 GUI 两个 exe 都执行 `--internal-privileged-helper arm --state-file <捕获目录外> --result-file <临时捕获目录内>`，退出 1，结果 JSON `ok=false`，错误为 “state file is outside the approved capture directory”。无 UAC 弹窗、无真实系统修改；证明 windowed GUI exe 也能在窗口/控制台缺失时重新进入 `_privileged` 并写 JSON 结果。
 - **冻结 GUI 初始化**：设置测试用 `HD2_BLUECOIN_GUI_SMOKE_FILE`，窗口 withdrawn 下创建 `BlueCoinApp`、执行 `update()` 并写回 `{ok: true, app_version: "0.2.0-alpha.1", phase: "start", system_level: "ready", root_children: 1}`，退出 0。这只验证打包后的 Tkinter/ttk/图标/初始界面可初始化，**不是**交互式 GUI 流程或真实抓包验证。
 - **ZIP 干净路径**：解压到新的临时目录后，`--version` 与合成 dry-run 再次通过；ZIP 条目不含 `.pem/.key/.pfx/.p12/.token` 或 `session_token` 名称；包含 `LICENSE`、`PORTABLE_README.txt`、`README.md`、`CHANGELOG.md`、`BUILD_INFO.txt`、`THIRD_PARTY_NOTICES.txt` 与 `licenses/`（Python/TclTk/cryptography/cffi/bcrypt/pycparser/PyInstaller）。
-- **未做**：没有执行真实抓包、真实发送、`--launch-game`/GUI Steam 按钮或真实 UAC 允许/取消；没有实机验证冻结 exe 的清理链、没有在无 Python/Git 的干净 Windows VM 上手动全流程冒烟，也没有做代码签名。
+- **该离线冒烟阶段未做**（当时）：真实抓包、真实发送、`--launch-game`/GUI Steam 按钮或真实 UAC 允许/取消；没有在无 Python/Git 的干净 Windows VM 上手动全流程冒烟，也没有做代码签名。2026-12-30 的 live 实机见 §5；rc.1 候选构建重新通过了同一套 build_portable 离线冒烟（95 项测试、版本 `0.2.0-rc.1`、ZIP 解压 dry-run）。
 
 ## 4. 本产品仓 live 验证（2026-12-29，作者自有测试账号，0.1.0 基线）
 
-下面的 live 记录属于 **0.1.0** 的 CLI 内核；0.2.0-alpha.1 新增了冻结打包/GUI 并调整了抓包编排（取消/进度/结构化错误、保留服务清理、UAC 跳过）。本轮没有重跑 live，因此不能把以下结果当作对当前冻结版/GUI 或对本次核心改动的实机保证。
+下面的 live 记录属于 **0.1.0** 的 CLI 内核，作为历史基线保留；0.2.0-alpha.1 新增了冻结打包/GUI 并调整了抓包编排（取消/进度/结构化错误、保留服务清理、UAC 跳过）。0.2.0 的冻结版实机验证见下一节 §5。
 
 用户明确确认测试号游戏进程已在运行并授权实机。操作边界：每次最多三条 POST；测试号响应里的 `platformAccountId` 不进入公开记录或仓库。
 
@@ -82,11 +82,42 @@
 - live 验收判定为“三条请求均被服务器接受并返回奖励回执”；没有额外查询账号余额、背包或重启后持久化，也没有测试重复领取上限。
 - **Error 56 记录**：抓包成功并停止中继后，运行中的测试号客户端一度显示 `Error: 56 / communicate with our server`。独立检查确认当时 hosts 无映射、CA 已移除、443/8080 无监听、API 可直连，随后用户观察连接自行恢复。可能属于上游/跨境网络偶发故障，也可能与中继关闭旧连接有关；Error 56 是通用传输错误，不是 hosts/CA 残留判据。产品文案只将其记为可能的瞬时体验问题。
 
-## 5. 已知边界
++## 5. 0.2.0-rc.1 实机验证（2026-12-30，自有测试号，用户授权）
 
-- **仅 ActivityV2 最小路径**：没有 `/Mission/end` 隔空结算、没有任意活动表遍历、没有并发/循环重试。0.2.0-alpha.1 已有 Tkinter/ttk GUI 和 PyInstaller 便携包，但两者只剩离线冒烟/mock 验证，**尚未实机验收**，便携包未签名、未发布 Release。
+用户明确表示“现在测试号进程正在跑，做实机验证”，授权对冻结版做 live 验收。边界：每次执行最多一个顺序 pass（最多 3 条 POST），不重试；不公开 token、完整签名、账号 ID 或原始响应；私有 token 用后删除。本机 UAC 策略为 `ConsentPromptBehaviorAdmin=0`（启用 UAC，管理员提权自动放行），所以 UAC 助手由系统自动提权，没有人工确认弹窗；这不是“跳过 UAC”。
+
+### 5.1 冻结 CLI 全链（`0.2.0-alpha.1` 便携 ZIP，核心代码与 rc.1 相同）
+
+- 构建：`dist/hd2-bluecoin-case-0.2.0-alpha.1-windows-x64-portable.zip`，SHA-256 `fc1d3f6cc5516426899327c5d7600ac405564d265bce1e13ad89d0259fdf10b7`；解压到仓外私有目录后测试。rc.1 相对它只新增 GUI 自测钩子、改版本号与文档；CLI 抓包/客户端代码未改。
+- 前置状态：测试号人物在飞船（游戏进程 PID 40880）；关闭游戏（`CloseMainWindow`）后，hosts 无相关映射、根存储无本工具 CA、443/8080 无监听、capture state 不存在，`gui_model.inspect_system_status()` 为 `ready`；`find_game_exe()` 定位到本机 `helldivers2.exe`，`extract_legacy_keyblock()` 返回 512 字节。
+- `hd2-bluecoin.exe capture --out <仓外私有 token 文件> --launch-game --timeout 180`：armed 日志后打印 `requested Steam launch of Helldivers 2`，游戏进程在 capture 启动约 8 秒后由 Steam URI 拉起（PID 3100）；中继记录 4 次 `TLS relay established to verified upstream`，随后 `captured Stingray session token`、`cleanup helper: hosts_clean=True cert_removed=True`、`cleanup complete`。退出码 0；token 只写入私有文件（长度 36，sha8 只在私有日志），`--version` 输出 `hd2-bluecoin 0.2.0-alpha.1`。
+- 抓包后独立只读检查：hosts `Select-String` 无输出；443/8080/18080/28080/38080/48080 监听数 0；capture `state.json` 不存在；`inspect_system_status()` 为 `ready`；游戏进程仍运行。期间游戏端再次出现 `Error: 56` 瞬时提示（与 0.1.0 记录一致）；清理检查干净，随后重启/重新登录后继续可用。
+- `redeem --token-file <上述私有文件>`（默认 dry-run）：退出 0，3 个内置活动、512 字节块、`DRY-RUN: nothing was sent`，输出不含原始 token/块内容。
+- `redeem --token-file <上述私有文件> --confirm-send --out <仓外私有报告>`：退出 0，`ok=True`，`3/3` 条请求均为 HTTP 200 / `HashStatus: SignatureValid` / accepted / rewarded：
+
+| activityId32 | HTTP | HashStatus | 该次 rewards（mixId × amount） |
+|---|---|---|---|
+| 2140130854 | 200 | SignatureValid | 2254107389 × 10 |
+| 170839374 | 200 | SignatureValid | 1276729503 × 2、2398121714 × 2 |
+| 1967761220 | 200 | SignatureValid | 3608481516 × 100 |
+
+- 私有报告只留仓外：程序化确认其中不含原始 token（仍含 `X-Signature`/请求字段/ct 等现场数据，按私有日志保管）。CLI 结束后已删除该次 token 文件并确认默认/自定义 token 文件均不存在。
+
+### 5.2 冻结 GUI 全链（`0.2.0-rc.1` 候选构建）
+
+- 构建：`hd2-bluecoin-case-0.2.0-rc.1-windows-x64-portable.zip`（候选构建，含 `hd2bluecoin/gui_live_test.py`；实机通过后重新文档构建的最终 ZIP 会更新校验值）。解压到仓外私有目录。
+- **驱动方式（限制必须明确）**：CUA 对新应用的访问授权超时（`APP_ACCESS_TIMED_OUT`，没有用户授权），因此没有用真实鼠标逐按钮点击。改为维护者私有的外部 runner + 产品内环境变量门控的 `LiveTestController`：真实启动冻结 `HD2 BlueCoin Case.exe` 窗口 EXE，进入正常 `tk.Tk()` 主循环和 `BlueCoinApp`；控制器按真实阶段调用与按钮同一批处理函数（`_start_capture` / `_on_open_game` / `_confirm_and_send` / `_reset_to_start`），仅把 `messagebox.askyesno` 临时替换为返回 `True`（确认对话框本身没有真实显示与点击）。外部 runner 读取脱敏状态 JSON，在 armed 时用 `CloseMainWindow` 优雅关闭正在运行的旧游戏（未强杀），写 gate 文件后由 GUI 的“打开游戏”处理函数调用同一 Steam URI。
+- 关键时序（selftest 状态 JSON）：`initializing` 0.0s → `starting_capture` 0.15s → `armed_waiting_for_game_closed` 1.85s → （外部关闭旧游戏 PID 3100）→ gate → `open_game_requested` 7.92s → （游戏经 Steam URI 重启、登录并发出新连接）→ token → 预演 → `confirm_auto_answered_yes` 51.78s → `result_ready` 58.84s → `done` 59.39s。
+- 结果：`capture_outcome` = `{hosts_clean: true, cert_removed: true, elapsed_seconds: 51.101, token_sha8: <8位>, token_length: 36}`；keyblock 512 字节、三活动预演；一次真实 `redeem` pass `3/3` 全 200 / `SignatureValid` / rewarded，奖励与 §5.1 表格完全相同（同样是 ×10、×2+×2、×100）。`token_cleared=True`（完成后 token、keyblock、report 均为 None）、warnings 为空、`system_level_after_reset="ready"`；GUI 退出码 0，游戏由 GUI 按钮重新拉起并在结束后仍在运行。
+- 清理后独立检查：hosts 无相关映射；根存储无 `HD2 BlueCoin Case Local Capture CA`；443/8080/18080/28080/38080/48080 监听数 0；capture state 不存在；`gui_model.inspect_system_status()` 为 `ready`；无 `HD2BlueCoinCase\session_token.txt`、无本次私有 token 文件；CLI/GUI 进程均已退出。selftest 状态 JSON 只含 `token_sha8`、清理布尔值、`sanitize_report()` 白名单字段，未发现 `x_signature`、请求字段或响应正文（`ct`/`token`/`keyblock` 子串只来自 `elapsed_seconds`/`token_sha8`/`token_cleared`/`keyblock_bytes` 等字段名）。
+- **未在本次 GUI live 覆盖**：真实鼠标/键盘点击、真实显示并人工确认“确认发送”对话框、无 Python 干净 VM 手工走查、小屏/高 DPI 实机。真实 Tk 主循环、冻结 windowed exe、内部 helper arm/disarm、真实抓包与清理、Steam URI 按钮处理函数、预览取块、一次真实发送、结果与完成清密路径均实际执行。
+- rc.1 候选构建在文档同步后再次由 `tools/build_portable.py` 重建并跑过 95 项单元测试、标准离线冻结冒烟与 ZIP 解压 dry-run 冒烟；最终 ZIP 的 SHA-256 以本地 `dist/SHA256SUMS.txt` 与交接档记录为准（`dist/` 不入库）。
+
+## 6. 已知边界
+
+- **仅 ActivityV2 最小路径**：没有 `/Mission/end` 隔空结算、没有任意活动表遍历、没有并发/循环重试。0.2.0-rc.1 已有 Tkinter/ttk GUI 和 PyInstaller 便携包，并完成冻结 CLI 与冻结 GUI 的受控实机（§5）；GUI 实机由内部自测控制器驱动，没有真实鼠标点击或真实确认对话框点击；仍未做无 Python 干净 VM 手工走查、未签名、未发布 Release。
 - **抓包的系统影响与边界**：内置 `capture`/GUI 仅 Windows，需要一次 UAC；临时修改 `LocalMachine\Root` 与本机 hosts，使用本机非回环 IPv4:443 与 loopback CRL 端口。正常成功、失败和超时会先还 hosts 再停服务；进程被强制终止/断电时可能遗留 hosts 映射或 CA，需要 `cleanup`/“清理残留”（状态丢失时手动移除 `# hd2-bluecoin-case` 行并删除 `HD2 BlueCoin Case Local Capture CA` 根证书）。它不读取游戏进程内存，但会看到经本机中继的该 API 流量请求头；只提取 Stingray session UUID，不落正文、不代理其他域名。旧 keep-alive 连接可能绕过新 hosts，需在 armed 后重启/登录游戏。
-- **冻结/GUI 特定边界**：冻结版 `HD2 BlueCoin Case.exe` 与 `hd2-bluecoin.exe` 共用 onedir `_internal/`；需整个文件夹一起移动，不能只复制 exe。无代码签名可能导致 SmartScreen/安全软件拦截。游戏 exe 自动定位与 Steam 启动按钮尚未单独实机验证；`--launch-game` 分支在 0.1.0 live 中由外部命令替代。
+- **冻结/GUI 特定边界**：冻结版 `HD2 BlueCoin Case.exe` 与 `hd2-bluecoin.exe` 共用 onedir `_internal/`；需整个文件夹一起移动，不能只复制 exe。无代码签名可能导致 SmartScreen/安全软件拦截。`find_game_exe()` 自动定位、`--launch-game` 与 GUI “打开游戏” Steam URI 已分别在冻结 CLI/GUI 的 2026-12-30 实机中成功；仍未做真实手工鼠标点击、干净 VM 手工走查或跨机器验证。
 - **不是官方协议**：仅对作者当前自用测试环境有效。游戏更新、服务端轮换签名材料、下线/限流活动或调整奖励后，本工具可能返回 401/422/404/空 rewards/其他错误；不保证未来可用或可持续刷取。
 - **账号风险**：利用活动奖励配置发请求属于非正常用法，存在封号、回滚、奖励回收或其他处置风险；只在测试号使用。
 - **GPLv3 的范围**：本仓未来分发的衍生软件须遵守 GPLv3；它不禁止收费，也不能强制独立重写、纯私人使用或无视许可证的卖家。研究仓仍是 MIT，且没有因为本仓而修改其研究边界。

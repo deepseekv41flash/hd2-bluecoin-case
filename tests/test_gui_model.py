@@ -75,7 +75,7 @@ class SanitizationTests(unittest.TestCase):
         error = CaptureError("failed " + TOKEN, code="timeout", phase="waiting", hosts_clean=True,
                              cert_removed=True, cleanup_complete=True)
         out = gm.build_diagnostics(
-            version="0.2.0-alpha.1", status=status, phase="capture_error", events=events,
+            version="0.2.0-rc.1", status=status, phase="capture_error", events=events,
             report=report, messages=["log " + TOKEN, "C:\\Users\\Admin\\x", "10.0.0.5"],
             token=TOKEN, capture_outcome={"token_sha8": "deadbeef", "hosts_clean": True},
             capture_error=error, cleanup_error=None,
@@ -84,7 +84,7 @@ class SanitizationTests(unittest.TestCase):
         for forbidden in (TOKEN, "sig-secret", "drop-me", "Admin", "10.0.0.5"):
             self.assertNotIn(forbidden, text)
         self.assertEqual(out["schema"], "hd2bluecoin-diagnostics-v1")
-        self.assertEqual(out["app_version"], "0.2.0-alpha.1")
+        self.assertEqual(out["app_version"], "0.2.0-rc.1")
         self.assertEqual(out["events"][0]["data"], {"timeout": 180.0})
         self.assertEqual(out["events"][1]["data"]["code"], "timeout")
         self.assertNotIn("extra", out["events"][1]["data"])

@@ -45,9 +45,13 @@ token、X-Signature、请求字段、账号 ID、原始响应或 keyblock。
 • 当前构建面向 build 47662 的签名材料布局；游戏更新后可能报“不兼容”。
 • 本构建未做代码签名。Windows SmartScreen 或安全软件可能提示未知发布者；
   请只从项目官方仓库的 Releases 获取，并用 SHA256SUMS.txt 核对校验值。
-• 本次 0.2.0-alpha.1 的冻结打包、GUI 与命令行冻结冒烟均为离线验证；
-  还没有对冻结版 / GUI 执行过实机抓包或真实发送。请在自担风险下用自己的
-  测试账号验证。
+• 0.2.0-rc.1 的 2026-12-30 实机记录：冻结 CLI（0.2.0-alpha.1 同核心构建）
+  用 capture --launch-game 抓到 token，并在一次 redeem 中 3/3 返回 HTTP 200 /
+  SignatureValid / rewards；冻结 rc.1 GUI 通过仅构建验证用的自测控制器
+  跑通 抓取 → 打开游戏 → 预演 → 确认发送 → 3/3 rewards → 完成清内存会话。
+  自测控制器自动回答了确认对话框（不是手工鼠标点击）；仍未做无 Python
+  干净 VM 手工走查、签名发布。完整结果与限制见 README.md / docs/evidence.md。
+• 普通用户不要设置任何 HD2_BLUECOIN_GUI_* 测试环境变量（仅构建/发布验证用）。
 
 命令行工具
 ----------

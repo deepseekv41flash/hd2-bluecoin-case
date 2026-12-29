@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import contextlib
+import gc
 import json
 import tempfile
+import threading
 import time
 import unittest
 import uuid
@@ -114,6 +116,19 @@ class GuiFlowTests(unittest.TestCase):
         self.app = gui.BlueCoinApp(self.root)
 
     def _dispose_root(self) -> None:
+        # Let any daemon worker exit before tearing down the Tk interpreter.
+        # If a worker still holds the BlueCoinApp frame, releasing the last Tk
+        # reference in that thread can abort the process with Tcl_AsyncDelete.
+        deadline = time.monotonic() + 2.0
+        while time.monotonic() < deadline:
+            workers = [t for t in threading.enumerate() if t.name.startswith("hd2bc-") and t.is_alive()]
+            if not workers:
+                break
+            try:
+                self.root.update()
+            except Exception:
+                pass
+            time.sleep(0.01)
         app = getattr(self, "app", None)
         if app is not None and not app._destroying:
             try:
@@ -124,6 +139,10 @@ class GuiFlowTests(unittest.TestCase):
             self.root.destroy()
         except Exception:
             pass
+        self.app = None
+        self.root = None
+        # Collect Tk circular references in the main thread, not in a worker.
+        gc.collect()
 
     def _pump(self, predicate, timeout: float = 5.0) -> None:
         deadline = time.monotonic() + timeout

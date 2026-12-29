@@ -18,9 +18,11 @@
 
 **GUI 的会话生命周期**：图形界面把抓取得到的 token 只留在进程内存，不写入 token 文件、不显示原值、不放入剪贴板或命令行；点击“完成”、开始新一轮或关闭窗口会清除内存中的 token 与签名材料。界面只显示长度 36 与 `sha256` 前 8 位。
 
-**清理未完成时的保护**：GUI 在 hosts 未验证干净时会让中继继续运行，并阻止直接关闭窗口（关闭会先请求取消/清理）；请使用始终可见的“清理残留”并等待验证结果。源码与冻结 exe 使用同一套 `_privileged` 校验；冻结版通过 `--internal-privileged-helper` 让同一个 exe 重新进入助手模式，不通过命令行传入任意主机、路径或证书。0.2.0-alpha.1 起，只有确认 UAC 根本没启动（`ElevationNotStarted`）且独立复核 hosts 仍干净时，才跳过多余的第二次清理 UAC；其他授权失败仍按保守清理处理。
+**清理未完成时的保护**：GUI 在 hosts 未验证干净时会让中继继续运行，并阻止直接关闭窗口（关闭会先请求取消/清理）；请使用始终可见的“清理残留”并等待验证结果。源码与冻结 exe 使用同一套 `_privileged` 校验；冻结版通过 `--internal-privileged-helper` 让同一个 exe 重新进入助手模式，不通过命令行传入任意主机、路径或证书。0.2.0 起，只有确认 UAC 根本没启动（`ElevationNotStarted`）且独立复核 hosts 仍干净时，才跳过多余的第二次清理 UAC；其他授权失败仍按保守清理处理。
 
 **GUI 诊断导出**：默认只导出白名单字段与经清洗的日志（版本、状态、阶段事件、HTTP 状态、`HashStatus`、accepted/rewarded、`mixId`/`amount`、错误字段、脱敏消息）；不含 token、`X-Signature`、请求字段/body、响应正文、账号 ID 或 keyblock，并把外网 IP 与用户目录替换为占位符。它仍是本机故障诊断数据，分享前请确认没有你不愿公开的环境信息。
+
+**仅构建验证用的自动自测钩子**：`HD2_BLUECOIN_GUI_LIVE_TEST_FILE` 被设置时，GUI 会加载 `hd2bluecoin.gui_live_test.LiveTestController`，自动调用“开始抓取/打开游戏/确认发送/完成”等同一批处理函数、自动把确认对话框答复为“是”，并在 armed 阶段等待外部 gate 文件（外部 runner 借此关闭旧游戏）。它会真实抓取会话并真实发送一次奖励请求；只在 2026-12-30 的 rc.1 实机验证由维护者使用。普通用户绝不要设置该变量；默认启动不会导入/启用它。自测控制器写出的状态 JSON 只含 `token_sha8`、清理布尔值与 `sanitize_report()` 白名单字段，不含 token、签名或请求字段。
 
 ## 秘密边界
 
@@ -37,7 +39,7 @@
 
 ## 便携包、签名与更新
 
-- 0.2.0-alpha.1 的 PyInstaller onedir 便携包是**未签名**的本地构建，尚无 GitHub Release、自动更新或更新提示。只从官方仓库或你信任的构建获取，并用 `SHA256SUMS.txt` / `Get-FileHash` 核对 ZIP；未签名 exe 修改 hosts 与根存储时更可能被 SmartScreen 或安全软件拦截，不要为此关闭实时防护。
+- 0.2.0-rc.1 的 PyInstaller onedir 便携包是**未签名**的本地构建，尚无 GitHub Release、自动更新或更新提示。只从官方仓库或你信任的构建获取，并用 `SHA256SUMS.txt` / `Get-FileHash` 核对 ZIP；未签名 exe 修改 hosts 与根存储时更可能被 SmartScreen 或安全软件拦截，不要为此关闭实时防护。
 - 便携包内的第三方组件与许可原文见 `THIRD_PARTY_NOTICES.txt` 与 `licenses/`；`BUILD_INFO.txt` 记录版本、提交与构建环境。不要打包游戏 exe、真实 512 字节块、token、私有报告或 denylist；对应源码须按 GPLv3 随分发提供。
 - 便携版 CLI 的 `capture --out` 同样拒绝写入解压后的安装目录与 `_internal` 资源目录；只允许写到用户选定的安装树之外的位置。
 
