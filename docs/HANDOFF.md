@@ -4,7 +4,7 @@
 >
 > **仓库**：<https://github.com/deepseekv41flash/hd2-bluecoin-case>，默认分支 `main`，PUBLIC，`GPL-3.0-only`
 >
-> **功能基线提交**：`<待功能提交后回填完整哈希>`（`feat: add portable bundle and thin Tk GUI`）；本交接档在该提交之后单独提交
+> **功能基线提交**：`717da121094cd3ad1e4e47615bcded1fefd92cc0`（`feat: add portable bundle and thin Tk GUI`）；本交接档在该提交之后单独提交
 >
 > **版本与形态**：`0.2.0-alpha.1`，Python 3.11+ / Windows CLI + Tkinter/ttk 单窗口 GUI + PyInstaller onedir 便携包（本地构建）。**尚未代码签名、尚未发布 GitHub Release、尚无自动更新**
 
@@ -201,7 +201,7 @@ python -m pip install ".[build]"
 python tools/build_portable.py
 ```
 
-本轮交接提交时 tracked 文件数：`<git ls-files | wc -l 的实际结果待回填>`。`--secrets` 可在本地加一份仓外私有 denylist 做更严格扫描，绝不能提交 denylist 或其匹配到的值。
+本轮交接提交时 tracked 文件数为 46。`--secrets` 可在本地加一份仓外私有 denylist 做更严格扫描，绝不能提交 denylist 或其匹配到的值。
 
 只读系统清理核查（PowerShell；不要为诊断随意改系统）：
 
