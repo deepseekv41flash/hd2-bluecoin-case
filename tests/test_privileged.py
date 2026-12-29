@@ -188,9 +188,13 @@ class PrivilegedHelperTests(unittest.TestCase):
         self.assertNotIn("UDP", priv._FIREWALL_ADD_SCRIPT)
 
     def test_firewall_rule_name_is_stable_and_path_specific(self) -> None:
-        first = self._fake_frozen_exe()
-        other = self.tmp / "Other App" / "hd2-bluecoin.exe"
-        self.assertEqual(priv._firewall_rule_name(str(first)), priv._firewall_rule_name(str(first.resolve())))
+        # The helper always passes an already-resolved executable path.  Do not
+        # assume tempfile paths have no 8.3/symlink aliases (GitHub runners do):
+        # abspath() here normalizes lexical segments, while _ensure resolves once.
+        first = self._fake_frozen_exe().resolve()
+        other = (self.tmp / "Other App" / "hd2-bluecoin.exe").resolve()
+        with_dot_segment = str(first.parent) + os.sep + "." + os.sep + first.name
+        self.assertEqual(priv._firewall_rule_name(str(first)), priv._firewall_rule_name(with_dot_segment))
         self.assertNotEqual(priv._firewall_rule_name(str(first)), priv._firewall_rule_name(str(other)))
 
     def test_firewall_rule_failure_attempts_cleanup_and_raises(self) -> None:
