@@ -18,7 +18,13 @@
 
 ### Validation
 
-- 离线：123 项 unittest、`compileall`、仓库 hygiene 与 `git diff --check` 通过；不访问真实网络、不弹 UAC。冻结实机的防火墙规则/无额外询问/清理验证记录见 [docs/evidence.md](docs/evidence.md) §8（完成后补充）。
+- 离线：123 项 unittest、`compileall`、仓库 hygiene 与 `git diff --check` 通过；不访问真实网络、不弹 UAC。
+- **最终冻结包 `0.3.0-rc.2`**：`hd2-bluecoin-case-0.3.0-rc.2-windows-x64-portable.zip`（16.7 MiB、980 entries，**SHA-256 `ac782b7240db95ccaa782dbdfd5b43d74eb9a7739857ab98806066a122491461`**）；`BUILD_INFO.txt` 为 commit `59748bf96fab28d057d405543112ea091442d043`、`source_tree_dirty: no`、Python 3.13.9 / PyInstaller 6.16.0、未签名。构建时 123 项测试、冻结 CLI/GUI 离线冒烟及 ZIP 解压后 dry-run 通过。
+- **冻结 CLI live（全新解压路径，提取前该路径规则 0）**：`capture --out <私有文件> --launch-game --timeout 180` 退出 0、224.988 s；日志先报 `minimal Windows Firewall allow rule ready ... inbound TCP 443 only`，随后 armed、CRL/中继监听、抓到 token（值不显示）、`cleanup helper: hosts_clean=True cert_removed=True`、`relay drain: drained=False waited=181.525s graceful_closed=2 force_closed=0`、`cleanup complete`；私有 token 核对长度 36 后删除。CUA 在排空期间及返回后约 100 s 截图均为飞船菜单、无 Error，游戏 Responding。
+- **防火墙原始规则（两产品历史/前后对照）**：修复前全机 raw rule value 921 条，其中 22 条 `Defer=User` 自动询问规则（`TCP Query User…` + `UDP Query User…`：参考工具 5 个路径 10 条、本产品 6 个旧路径 12 条；另 1 条是无关的 crs-handler 出站 Block）。rc.2 冻结 CLI 运行期间及结束后 raw=922（+1），新路径仅一条 `HD2 BlueCoin Case Capture Relay 895e7386a7`：入站/TCP/LocalPort 443/Allow/Any Enabled/仅该 CLI exe；自动询问规则仍 22。
+- **冻结 GUI live（env-gated `LiveTestController`，非真实鼠标）**：重试从无游戏进程的干净状态启动 `HD2 Blue Coin Case.exe`，app_version `0.3.0-rc.2`，armed 3.83 s、打开游戏请求 4.61 s；`capture_outcome`：`hosts_clean=true, cert_removed=true, elapsed_seconds=226.224, drain_complete=true, drain_seconds=180.422, drain_force_closed=0, drain_graceful_closed=1, token_sha8=0a9d880b, token_length=36`。预演后自动回答确认框为是，1 轮 3/3 条 HTTP 200 / `SignatureValid` / accepted / rewarded（×10；2+2；×100，服务器决定），`token_cleared=true`、warnings 空、退出码 0、`system_level_after_reset=ready`；结束时 CUA 截图在飞船菜单、Responding、无 Error。该 GUI 路径的规则为第二条 `HD2 BlueCoin Case Capture Relay f87bed62ad`，同为入站 TCP 443 + 该窗口 exe；两种 exe 各自规则同时存在时 raw=923、custom=2、自动询问规则始终 22——没有新增 TCP/UDP 自动询问对。
+- **测试工具故障与恢复（不是产品失败）**：首次 GUI runner 在 armed 时试图关闭此前 CLI 启动的游戏，`CloseMainWindow` 8 s 超时后 `Stop-Process -Force` 只等 2 s 就判定仍存活并中止，随后自行终止了 GUI；因强制杀进程留下 armed state/hosts/CA。私有 runner 不是产品；用冻结 CLI `cleanup` 退出 0：`hosts_clean=True cert_removed=True`、`stale capture cleaned`，状态 ready。随后改从无游戏运行状态重试（由 GUI 的打开游戏按钮启动），上述完整 GUI live 通过。
+- **最终清理**：两套 live 结束后删除临时解压路径的两条 `HD2 BlueCoin Case` 测试规则（用管理员提权脚本；非提权 PowerShell 正确被 Windows 拒绝），核对 raw 回到 921、该路径规则 0、custom=0、22 条旧自动询问规则未动；hosts 标记不存在、capture state 不存在、443/CRL 端口无监听、私有 CLI token 不存在、`inspect_system_status()=ready`，游戏进程保持运行。实现、日志与完整对照见 [docs/evidence.md](docs/evidence.md) §8。
 
 ## 0.3.0-rc.1 — 2026-12-30
 

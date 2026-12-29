@@ -57,6 +57,14 @@ token、X-Signature、请求字段、账号 ID、原始响应或 keyblock。
 • 当前构建面向 build 47662 的签名材料布局；游戏更新后可能报“不兼容”。
 • 本构建未做代码签名。Windows SmartScreen 或安全软件可能提示未知发布者；
   请只从项目官方仓库的 Releases 获取，并用 SHA256SUMS.txt 核对校验值。
+• 0.3.0-rc.2 冻结实机记录（自有测试号，用户授权；最终 ZIP 未签名）：解压到此前无规则的全新路径，
+  CLI 与 GUI 分别仅在监听前获得自己的最小规则（各自 exe、入站 TCP 443、组 HD2 BlueCoin Case）；
+  全机原 22 条旧路径自动询问规则没有新增。冻结 CLI capture exit 0：waited=181.525s、
+  graceful_closed=2、force_closed=0，token 核对长度后删除。冻结 GUI（env-gated 自测控制器，
+  非手工鼠标）1 轮 3/3 条 HTTP 200/SignatureValid/rewarded，drain_seconds=180.422、
+  graceful_closed=1、force_closed=0，token_cleared=true、退出0、reset 后状态 ready；
+  CUA 截图游戏在飞船菜单、无 Error。结束后仅移除本次临时路径的2条规则，旧规则未动，
+  hosts/CA/state/端口/私有 token 均干净。过程与限制详见仓库 docs/evidence.md §8。
 • 0.3.0-rc.1 实机记录（自有测试号）：源码 capture 180 秒排空并 close_notify 后
   waited=181.105s / graceful_closed=1 / force_closed=0，CUA 截图确认游戏进入飞船且稳定；
   同一 token 跨进程复用，2 轮默认 25 秒冷却 6/6 条 HTTP 200/SignatureValid/

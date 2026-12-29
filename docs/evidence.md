@@ -206,3 +206,57 @@
 - 限流精确窗口、跨账号/跨日/长期稳定性未知；没有并发或无限重试路径，遇到 429 不自动重试；默认25s多轮未做4轮 live（仅2轮 live 通过），服务端可能变更。
 - 180 秒宽限在本次源码与最终冻结 CLI/GUI live 中均让游戏稳定进入飞船；但它只是覆盖本次启动/登录耗时的窗口，若机器或服务更慢仍可能不足。Error 56/7 的通用传输错误也可能来自上游/跨境链路，不能承诺永不出现。
 - 真实鼠标/键盘逐按钮点击与真实确认对话框点击未做；无 Python 干净 VM 手工走查未做；代码签名、GitHub Release、自动更新未做。
+
+## 8. 0.3.0-rc.2 防火墙提示修复验证（2026-12-30，自有测试号，用户授权）
+
+本节只记录本轮新增的防火墙修复；§7 的 rc.1 功能、180 秒排空、重复发包和限流结果保持为历史基线。所有 live 均在作者自有测试账号上完成；私有 token、原始报告与截图留在仓外私有目录，本文不包含 token 原值、签名或账号标识。
+
+### 8.1 根因与参考仓对比
+
+- **参考仓没有防火墙方法可照抄**：对 `hd2-proxy-toolkit`（master `18e694e`，干净工作树）的 py/md/ps1/spec 等全部文本检索，未发现 `Firewall`、`FwPolicy2`、`advfirewall`、`netsh firewall`、`HNetCfg`、`New-NetFirewallRule` 等规则/提示处理（只有无关的端口排除范围说明）。其 exe 的本地 Authenticode 签名也不能替代防火墙规则。
+- **参考工具同样弹过、也留下了自动规则**：读取 `HKLM:\SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\FirewallRules` 的原始值，本机在 rc.2 运行前共有 **921** 条，其中 **22** 条 `Defer=User` 的 Windows 自动询问放行规则，按程序路径成对出现：`TCP Query User{GUID}...`（Protocol=6）与 `UDP Query User{GUID}...`（Protocol=17），`Action=Allow|Active=TRUE|Dir=In|Profile=Public|Defer=User`，没有 LocalPort 限制。
+  - 参考工具 `hd2proxy.exe` 有 5 个路径 × 2 = **10** 条；本产品旧构建有 6 个路径 × 2 = **12** 条。另一个 `hd2-crs-block-out` 是无关的 crs-handler 出站 Block，不是询问规则。旧路径后来不再问，是因为之前点过 Allow 并被系统记住；换解压路径/换 exe 就是新程序。
+- **本机网络**：`Get-NetConnectionProfile` 活动网络为 `以太网:Public`；Domain/Private/Public 三个防火墙配置都 Enabled（入站默认 NotConfigured）。中继绑定本机非回环 IPv4 `100.67.166.116:443`，不是可以被系统忽略的回环监听。
+- **修复前全新路径证据**：解压 rc.2 到新私有目录后、第一次运行前，原始规则中匹配该私有目录标记的为 **0**，`Get-NetFirewallRule -Group 'HD2 BlueCoin Case'` 也为 **0**；历史自动询问规则 22 条全部来自旧路径。
+
+### 8.2 修复实现摘要
+
+- 冻结 exe 在同一轮既有 UAC 中，由提权助手 `_arm` **先**执行 `_ensure_firewall_rule()`，再装 CA、写 hosts。规则只针对助手自身解析后的 `sys.executable` 绝对路径：入站、TCP、LocalPort 443、Allow、`Profile Any`、Enabled；组 `HD2 BlueCoin Case`，显示名 `HD2 BlueCoin Case Capture Relay <路径哈希>`。脚本创建后校验恰一条、ApplicationFilter.Program 与 PortFilter.LocalPort；程序路径/规则名经环境变量传，不取 state 或外部输入。
+- 仅 `runtime.is_frozen()` 时创建；源码模式直接跳过，不给 `python.exe` 加规则。CLI 与 GUI 是同一目录下不同 exe，各有规则；arm 内后续步骤失败会回滚本次创建；正常 `disarm`/`cleanup` 不删规则（hosts/CA 先恢复，而中继仍可排空最多 180 秒）。
+- `capture.py` 把 arm 移到 CRL/代理构造与绑定之前；arm 成功后 `armed=True` 并进入外层 try/finally，因此随后启动失败也会提权 `disarm`。arm 失败/UAC 未启动时不会创建任何监听。GUI 阶段/准备文案、错误指南和 CLI 帮助已同步。
+- 离线：**123 项** unittest（新增 12 项）通过，覆盖规则脚本/参数/路径哈希/失败清理/前缀保护、arm 顺序与回滚、helper 先于 CRL/代理、arm 失败无服务、arm 后代理或 CRL 启动失败仍回滚 hosts/CA、旧 UAC 跳过路径不构造服务等。
+
+### 8.3 最终冻结包
+
+- ZIP：`hd2-bluecoin-case-0.3.0-rc.2-windows-x64-portable.zip`，16.7 MiB、980 entries，**SHA-256 `ac782b7240db95ccaa782dbdfd5b43d74eb9a7739857ab98806066a122491461`**，`dist/SHA256SUMS.txt` 一致。
+- 解压后 `BUILD_INFO.txt`：version `0.3.0-rc.2`、git_commit `59748bf96fab28d057d405543112ea091442d043`、`source_tree_dirty: no`、Python 3.13.9、PyInstaller 6.16.0、onedir、`code_signing: unsigned`、`live_validated: no (offline smoke only for this frozen build)`（该字段只描述构建时离线冒烟；live 结果由本节补记，不改写 ZIP）。
+- 构建脚本从干净树运行 123 项 unittest、生成 CLI `hd2-bluecoin 0.3.0-rc.2` 与 GUI，完成冻结 CLI/GUI 离线 smoke（版本、dry-run、非法输入、受保护 `--out`、两 exe helper 校验、GUI 初始化）及 ZIP 解压后的版本+dry-run 冒烟。
+
+### 8.4 冻结 CLI live：全新路径、无旧规则、无额外询问
+
+- 从 ZIP 解压到全新私有目录，以该目录 `hd2-bluecoin.exe capture --out <私有文件> --launch-game --timeout 180` 运行；开始前该路径 raw/custom 规则 0，游戏未运行。
+- **抓包结果**：退出码 **0**，总耗时 **224.988 s**。日志顺序：`requesting one UAC elevation for a minimal Windows Firewall allow rule...` → `minimal Windows Firewall allow rule ready for this executable: inbound TCP 443 only (kept after capture; ...)` → `armed. hosts now maps ...` → `local CRL: http://127.0.0.1:8080/ca.crl` → `local TLS relay listening: 100.67.166.116:443 -> ...:443` → `requested Steam launch` → `captured Stingray session token ... value withheld` → `cleanup helper: hosts_clean=True cert_removed=True` → `relay drain: drained=False waited=181.525s graceful_closed=2 force_closed=0 (hosts and CA already restored)` → `cleanup complete` → token saved（只显示 sha8=`ca300627`, length=36）。
+- 私有 token 文件读取长度核对为 36 后立即删除；未打印或提交原值。
+- **防火墙实测**：运行期间原始规则值 921→**922（+1）**，新路径匹配 **1**，`HD2 BlueCoin Case` 组 **1**：
+  - `DisplayName=HD2 BlueCoin Case Capture Relay 895e7386a7`，`Group=HD2 BlueCoin Case`，`Enabled=True`，`Direction=Inbound`，`Action=Allow`，`Profile=Any`，`Protocol=TCP`，`LocalPort=443`，`RemoteAddress=Any`，`Program=<新路径>\hd2-bluecoin.exe`。原始值：`v2.33|Action=Allow|Active=TRUE|Dir=In|Protocol=6|LPort=443|App=<新路径>\hd2-bluecoin.exe|Name=HD2 BlueCoin Case Capture Relay 895e7386a7|Desc=Allow the local capture relay (TCP 443) for this executable only.|EmbedCtxt=HD2 BlueCoin Case|`。
+  - 自动询问规则在运行期间和结束后均保持 **22**，新路径没有出现 `TCP Query User…` / `UDP Query User…` 对。若 Defender 曾另弹且被允许，系统应给新 exe 新增这类自动规则（预期 +2）；未出现即为本次未触发/未被记录为询问放行。结束后 raw=922、custom=1、该路径规则=1，说明规则保留而 hosts/CA 已清理。
+- **游戏观察**：CUA 在排空期间（约 01:46:48）截图已是飞船菜单（`SES Agent of Steel`、GAME/SOCIAL/OPTIONS）；抓包于 01:49:04 返回、`cleanup complete`，返回后约 100 s（01:50:44）再次截图仍为飞船菜单、无 Error，`helldivers2` PID 32028 `Responding=True`。截图只保存在私有证据目录，不提交。
+- 结束后 `inspect_system_status()`：`system_level=ready`、`就绪 · hosts 正常 · 未发现临时 CA`；hosts 标记不存在、443/8080 等无该产品监听、capture state 不存在、私有 token 不存在。
+
+### 8.5 冻结 GUI live：第二条独立 exe 规则与完整确认发送
+
+- **第一次 GUI arm（测试 harness 失败前）**：全机 custom=1（只有 CLI 规则）时运行同一解压目录的 `HD2 Blue Coin Case.exe`；armed 后 custom=**2**、raw=**923（+1）**，新增规则 `HD2 BlueCoin Case Capture Relay f87bed62ad`：Program 为 `<新路径>\HD2 Blue Coin Case.exe`，其余同为入站/TCP/LocalPort 443/Allow/Any/Enabled；自动询问规则仍 **22**。这证明窗口 exe 的首次监听也由窄规则覆盖、未留下新的自动询问规则对。
+- **测试 harness 故障与产品恢复**：私有 runner 在 armed 时试图先关闭一个游戏实例；`CloseMainWindow` 等 8 s 超时后 `Stop-Process -Force` 只等 2 s 就判断仍存活并失败退出。runner 的 finally 随后强制终止 GUI，因为发生在 armed 阶段，留下 state/hosts/CA；这是外部测试工具故障，不是产品抓包结果。期间无 token 返回、无奖励发送。运行冻结 CLI `hd2-bluecoin.exe cleanup`：退出 **0**，`cleanup helper: hosts_clean=True cert_removed=True` → `stale capture cleaned: hosts restored, local CA trust removed.`，随后状态 ready、端口/state/hosts 干净。两产品规则仍保留（符合生命周期设计）。
+- **重试完整 GUI live**：从无游戏进程的干净状态启动同一最终 ZIP 的 GUI（私有 env-gated `LiveTestController`，非真实鼠标点击；自动回答发送确认框为“是”）。runner 退出 **0**、总耗时 **234.775 s**，GUI `app_version=0.3.0-rc.2`：
+  - 阶段：initializing → starting_capture（0.16 s）→ armed（3.83 s）→ gate 后调用“打开游戏（Steam）”处理函数（open_game_requested 4.61 s）→ 自动抓包/排空/预演 → 确认自动回答 yes（226.82 s）→ result_ready（232.33 s）→ reset_requested（232.84 s）→ done（233.0 s），退出码 0。
+  - `capture_outcome`：`hosts_clean=true, cert_removed=true, elapsed_seconds=226.224, drain_complete=true, drain_seconds=180.422, drain_graceful_closed=1, drain_force_closed=0, token_length=36, token_sha8=0a9d880b`。
+  - `report`：`ok=true, passes_requested=1, passes_completed=1, pass_interval_seconds=25.0, requests_sent=3, activity_total=3, stopped_reason=null, rate_limited=false, cancelled=false`；3/3 条 HTTP 200 / `SignatureValid` / accepted / rewarded：`2140130854 → 2254107389 × 10`；`170839374 → 1276729503 × 2`、`2398121714 × 2`；`1967761220 → 3608481516 × 100`（数量由服务器决定）。本轮只重新验证 1 轮路径；2 轮默认冷却在 rc.1 已实测。
+  - `token_cleared=true`、`warnings=[]`、`system_level_after_reset=ready`；状态/报告只留聚合与白名单，不含 token/签名/请求正文。结束后约 46 s（01:56:34）CUA 截图为飞船菜单、无 Error，`helldivers2` PID 33980 `Responding=True`。
+  - GUI 运行期间及结束后的原始规则：raw=923、新路径规则=2（CLI + GUI 各自的窄规则）、`HD2 BlueCoin Case` 组=2、自动询问规则始终 **22**；不存在新的 TCP/UDP 自动询问对。
+
+### 8.6 收尾清理与边界
+
+- **临时测试规则移除**：两套 live 结束后，仅对 `HD2 BlueCoin Case` 组内两条以 `HD2 BlueCoin Case Capture Relay ` 开头的 rc.2 规则执行删除。当前会话非管理员，直接 `Remove-NetFirewallRule` 被 Windows 以“拒绝访问”正确阻止；随后通过管理员 PowerShell 脚本按规则对象删除成功：`removed_count=2`、`removing=...895e7386a7`、`removing=...f87bed62ad`、`remaining_custom_group=0`。未删除/修改任何历史自动规则或其他程序规则。
+- **最终只读核对（01:57:29）**：raw rule value **921**（回到修复前）、该临时解压路径规则 **0**、本产品组规则 **0**、历史自动询问规则仍 **22**；hosts 无 `# hd2-bluecoin-case` 标记、capture state 不存在、CLI 私有 token 不存在、443/8080/18080/28080/38080/48080 无监听、`inspect_system_status()=ready`；游戏 PID 33980 仍运行并 Responding。
+- **证据留存边界**：原始规则快照（before/during/after/after-gui/final-clean）、冻结 CLI/GUI 日志、运行器最终状态、恢复日志与 CUA 截图都在仓外私有目录；公开仓库只保留本节的聚合/计数、路径哈希后的规则显示名、构建指纹和 token sha8。
+- **限制**：本机是真实 Windows Defender 防火墙（三配置启用、活动 Public），不是无防火墙或第三方防火墙环境；RDP/远程桌面会话中公网/私有配置文件可能被 Windows 特殊处理，本次为交互式控制台登录，不把它外推为所有远程会话的保证。若组织策略/杀毒软件覆盖规则，或用户手动删除/禁用规则，仍可能提示。规则按 exe 路径保留，因此迁移/重新解压会留下旧路径规则，可用文档中的管理员清理命令；源码模式刻意不为 `python.exe` 放行。GUI live 是控制器自动操作，不是人工鼠标点击；无 Python 干净 VM、代码签名与 Release 仍未做。

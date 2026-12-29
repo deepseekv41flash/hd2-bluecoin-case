@@ -4,9 +4,9 @@
 >
 > **仓库**：<https://github.com/deepseekv41flash/hd2-bluecoin-case>，默认分支 `main`，PUBLIC，`GPL-3.0-only`
 >
-> **前基线提交**：`fb54720b100205a5702f3a04366d382d1b8b3fd0`（`0.2.0-rc.1`）；当前 `0.3.0-rc.2` 的修复/构建提交以 `git log` 为准；下方 rc.1/0.2.0 记录保留为已验证基线
+> **前基线提交**：`fb54720b100205a5702f3a04366d382d1b8b3fd0`（`0.2.0-rc.1`）；rc.2 的代码/构建提交为 `59748bf96fab28d057d405543112ea091442d043`，最终文档提交以 `git log` 为准；下方 rc.1/0.2.0 记录保留为已验证基线
 >
-> **版本与形态**：`0.3.0-rc.2`，Python 3.11+ / Windows CLI + Tkinter/ttk 单窗口 GUI + PyInstaller onedir 便携包（本地构建）。**2026-12-30 已在自有测试号上完成源码 live：TLS 优雅收尾修复抓包后断连、同一抓包多轮重复发包、顺序限流探测；冻结构建结果见下方最新交接与 evidence §7。尚未代码签名、尚未发布 GitHub Release、尚无自动更新**
+> **版本与形态**：`0.3.0-rc.2`，Python 3.11+ / Windows CLI + Tkinter/ttk 单窗口 GUI + PyInstaller onedir 便携包（本地构建）。**2026-12-30 已在自有测试号完成 rc.2 冻结 CLI 与 env-gated GUI live：全新解压路径先创建窄防火墙规则再监听，未新增 Windows 自动询问规则；CLI/GUI 抓包清理、GUI 1 轮 3/3 rewarded、状态 ready。** rc.1 的 180 秒排空/多轮/限流结果见 evidence §7；rc.2 防火墙修复与构建指纹见下方最新交接和 evidence §8。尚未代码签名、尚未发布 GitHub Release、尚无自动更新**
 
 这份文档给下一会话或下一位维护者直接接手用。聊天记录不是前提；先读本文，再按需查 [README](../README.md)、[SECURITY](../SECURITY.md)、[evidence](evidence.md)、[CHANGELOG](../CHANGELOG.md) 和源码。
 
@@ -30,7 +30,17 @@
 ### 离线验证与测试
 
 - 新增 12 项，共 **123 项**离线 unittest：冻结规则参数/路径哈希/失败清理/前缀保护/PowerShell 合并环境/arm 顺序与回滚；capture 顺序、arm 失败不启监听、arm 后 proxy/CRL 启动失败仍 disarm、日志语义、UAC 跳过改为无服务等。`_dispose_root` 线程等待/gc 保护保留，不可删。
-- 尚未 code signing/Release；修改后的规则尚未在本次收尾前做 live 前先验证；实际冻结果见下（完成后补记于 evidence §8）。
+- 尚未 code signing/Release；以下为 rc.2 完成后的最终冻结验证（完整表见 evidence §8）。
+
+### 最终冻结构建与 live（已完成）
+
+- **ZIP**：`hd2-bluecoin-case-0.3.0-rc.2-windows-x64-portable.zip`，16.7 MiB、980 entries，SHA-256 `ac782b7240db95ccaa782dbdfd5b43d74eb9a7739857ab98806066a122491461`；`BUILD_INFO` commit `59748bf96fab28d057d405543112ea091442d043`、source_tree_dirty `no`、Python 3.13.9 / PyInstaller 6.16.0、unsigned。构建时 123 项 unittest、冻结 CLI/GUI 离线 smoke、ZIP 解压 dry-run 通过。
+- **防火墙修复 live 核心证据**：新解压路径在运行前 raw/custom 规则=0，历史自动询问规则=22（参考工具 10 + 本产品旧路径 12）；CLI 运行后 raw=922（+1）、custom=1、新路径规则仅一条 `HD2 BlueCoin Case Capture Relay 895e7386a7`（入站 TCP 443、仅为该 CLI exe、Profile Any），自动询问规则仍 22；GUI armed 后 raw=923、custom=2（新增窗口 exe 规则 `...f87bed62ad`），自动询问规则仍 22。**没有新增 TCP/UDP Query User 自动询问对**。
+- **冻结 CLI**：新路径 `hd2-bluecoin.exe capture --launch-game --timeout 180` exit 0、224.988 s；`cleanup helper: hosts_clean=True cert_removed=True`，`drain: drained=False waited=181.525s graceful_closed=2 force_closed=0`，`cleanup complete`；token 长度 36/sha8 `ca300627`，文件核对后删除。CUA 排空期间及返回后约 100 s 的截图均飞船菜单、无 Error，游戏 Responding。
+- **冻结 GUI**：env-gated `LiveTestController`（非手工鼠标）从无游戏运行状态启动最终 GUI；armed 3.83 s，`capture_outcome` `hosts_clean/cert_removed/drain_complete=true, elapsed=226.224, drain_seconds=180.422, graceful_closed=1, force_closed=0, token_length=36, token_sha8=0a9d880b`；1 轮 3/3 条 HTTP 200/SignatureValid/accepted/rewarded，`token_cleared=true`、warnings 空、退出0、reset 后状态 ready；结束后约 46 s CUA 截图飞船菜单且 Responding。
+- **一次测试 harness 故障（不是产品失败）**：首次 GUI runner 的 `CloseMainWindow` 8s 超时后 `Stop-Process -Force` 只等2s 就判断游戏尚未退出并放弃，finally 强行终止了 armed 的 GUI，留下 hosts/CA/state。用冻结 `cleanup` 退出0自动还原（`hosts_clean=True cert_removed=True`、`stale capture cleaned`）。随后从无游戏进程状态重试，GUI 的打开游戏按钮启动成功，完整 1 轮 live 通过。此故障与恢复记入 evidence §8.5。
+- **最终清理**：只删除本次临时解压路径的2条 `HD2 BlueCoin Case` 规则（通过管理员提权的私有清理脚本；非提权 PowerShell 被 Windows 拒绝属预期）。最终 raw 回到 921、该路径0、custom=0、旧自动询问规则仍22；hosts 标记无、state无、products端口无监听、私有 CLI token无、`inspect_system_status()=ready`，游戏保持运行（PID 33980 Responding）。测试规则未残留；文档与私有证据均无真实 token/签名。
+- **限制/下一步**：GUI live 是控制器自动跑真实冻结 exe/处理函数，不是人工鼠标；无 Python 干净VM、代码签名、GitHub Release、自动更新仍未做。本轮未再测多轮（rc.1 已验证2轮）；新规则只抑制交互式控制台 Defender 对本机 TCP443 的询问，不外推到 RDP 远程会话/组织策略/第三方防火墙。若要发布，先推 docs/evidence 并看 CI，再考虑 tag/Release。
 
 ### 后续注意（不要回退）
 
