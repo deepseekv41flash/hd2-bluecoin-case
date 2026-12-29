@@ -9,7 +9,10 @@ Lifecycle:
   6. restore hosts FIRST, verify it is clean, remove CA trust, then stop servers.
 
 No token is printed or persisted here; the CLI writes it only to the caller's
-chosen private file after cleanup succeeds.
+chosen private file after cleanup succeeds.  The GUI keeps it in memory only.
+
+Progress/event callbacks and cooperative cancellation are optional additions:
+neither can skip the cleanup path, and no event ever contains the token.
 """
 
 from __future__ import annotations
@@ -19,20 +22,94 @@ import json
 import os
 import shutil
 import socket
+import threading
 import time
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any, Callable
 
 from .certs import CertificateError, generate_capture_certs, pick_crl_port, validate_loopback_ipv4
 from .constants import API_HOST, HOSTS_MARKER
-from .elevation import ElevationError, run_privileged_helper
-from .hostsfile import active_api_mappings, decode_hosts, has_our_mapping, system_hosts_path
+from .elevation import ElevationError, ElevationNotStarted, run_privileged_helper
+from .hostsfile import active_api_mappings, decode_hosts, system_hosts_path
 from .paths import capture_home
 from .proxy import CRLServer, CaptureProxyError, CaptureProxyServer
 
 
 class CaptureError(RuntimeError):
-    pass
+    """Structured capture failure with cleanup evidence.
+
+    ``code`` is a stable machine-readable identifier; ``phase`` names the
+    stage where the error was detected (or ``cleanup``).  ``hosts_clean``,
+    ``cert_removed`` and ``cleanup_complete`` are booleans only when they were
+    actually verified; ``None`` means unknown / not applicable.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: str = "capture_failed",
+        phase: str | None = None,
+        hosts_clean: bool | None = None,
+        cert_removed: bool | None = None,
+        cleanup_complete: bool | None = None,
+        detail: str | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.code = code
+        self.phase = phase
+        self.hosts_clean = hosts_clean
+        self.cert_removed = cert_removed
+        self.cleanup_complete = cleanup_complete
+        self.detail = detail
+
+    def to_dict(self) -> dict[str, Any]:
+        """Sanitized, JSON-safe description (never contains captured data)."""
+        return {
+            "code": self.code,
+            "phase": self.phase,
+            "message": str(self),
+            "hosts_clean": self.hosts_clean,
+            "cert_removed": self.cert_removed,
+            "cleanup_complete": self.cleanup_complete,
+        }
+
+
+@dataclass(frozen=True)
+class CaptureEvent:
+    """One progress event delivered on the capture worker thread.
+
+    Phases: preparing, stale_cleanup, resolving, certificates, starting,
+    arming, armed, waiting, captured, cleanup, complete, error.
+    Messages and data never include the session token.
+    """
+
+    phase: str
+    message: str
+    data: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class CaptureResult:
+    """Successful capture plus verification that cleanup completed."""
+
+    token: str = field(repr=False)
+    hosts_clean: bool
+    cert_removed: bool
+    elapsed_seconds: float
+    phase: str = "complete"
+
+
+ProgressCallback = Callable[[CaptureEvent], None]
+
+# Services intentionally kept alive after a failed hosts restore.  They belong
+# to this process; once cleanup later verifies hosts is clean, they can be
+# stopped without leaving a black hole.  (A separate CLI cleanup process
+# cannot stop these; GUI calls cleanup_stale_capture in the same process.)
+_RETAINED_LOCK = threading.Lock()
+_RETAINED_SERVICES: list[tuple[CaptureProxyServer | None, CRLServer | None]] = []
 
 
 def _now_iso() -> str:
@@ -61,11 +138,38 @@ def _cleanup_private_files(home: Path) -> None:
             pass
 
 
+def _retain_services(proxy: CaptureProxyServer | None, crl_server: CRLServer | None) -> None:
+    if proxy is None and crl_server is None:
+        return
+    with _RETAINED_LOCK:
+        _RETAINED_SERVICES.append((proxy, crl_server))
+
+
+def _stop_retained_services(log) -> int:
+    """Stop services kept after a failed cleanup, once hosts is verified clean."""
+    with _RETAINED_LOCK:
+        services = list(_RETAINED_SERVICES)
+        _RETAINED_SERVICES.clear()
+    for proxy, crl_server in services:
+        for label, server in (("relay", proxy), ("CRL", crl_server)):
+            if server is None:
+                continue
+            try:
+                server.stop()
+            except Exception as exc:  # keep trying the other service
+                log(f"[capture] could not stop retained {label} service: {type(exc).__name__}")
+    if services:
+        log("[capture] stopped local capture services retained from an earlier failed cleanup.")
+    return len(services)
+
+
 def _hosts_text() -> str:
     try:
         return decode_hosts(system_hosts_path().read_bytes())
     except OSError as exc:
-        raise CaptureError(f"cannot read hosts file: {exc}") from exc
+        raise CaptureError(
+            f"cannot read hosts file: {exc}", code="hosts_read_failed", phase="prepare"
+        ) from exc
 
 
 def resolve_origin_ips(host: str = API_HOST) -> list[str]:
@@ -73,7 +177,9 @@ def resolve_origin_ips(host: str = API_HOST) -> list[str]:
     try:
         infos = socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
     except OSError as exc:
-        raise CaptureError(f"cannot resolve real API host {host}: {exc}") from exc
+        raise CaptureError(
+            f"cannot resolve real API host {host}: {exc}", code="origin_resolve_failed", phase="resolving"
+        ) from exc
     out: list[str] = []
     for family, _type, _proto, _canon, sockaddr in infos:
         if family == socket.AF_INET:
@@ -81,7 +187,9 @@ def resolve_origin_ips(host: str = API_HOST) -> list[str]:
             if ip not in out:
                 out.append(ip)
     if not out:
-        raise CaptureError(f"no IPv4 address resolved for {host}")
+        raise CaptureError(
+            f"no IPv4 address resolved for {host}", code="origin_resolve_failed", phase="resolving"
+        )
     return out
 
 
@@ -92,14 +200,17 @@ def local_ip_for_route(origin_ip: str) -> str:
         sock.connect((origin_ip, 443))
         candidate = sock.getsockname()[0]
     except OSError as exc:
-        raise CaptureError(f"cannot determine local route to {origin_ip}: {exc}") from exc
+        raise CaptureError(
+            f"cannot determine local route to {origin_ip}: {exc}", code="local_route_failed", phase="resolving"
+        ) from exc
     finally:
         sock.close()
     try:
         return validate_loopback_ipv4(candidate)
     except CertificateError as exc:
         raise CaptureError(
-            f"local route address {candidate!r} is not a usable non-loopback IPv4; pass --listen-ip"
+            f"local route address {candidate!r} is not a usable non-loopback IPv4; pass --listen-ip",
+            code="local_route_failed", phase="resolving",
         ) from exc
 
 
@@ -125,9 +236,16 @@ def _disarm_with_helper(home: Path, log) -> tuple[dict | None, bool]:
 
 
 def cleanup_stale_capture(*, log=print) -> dict:
-    """Restore a previous crashed/armed capture; idempotent when already clean."""
+    """Restore a previous crashed/armed capture; idempotent when already clean.
+
+    When hosts is verified clean, services retained by a failed cleanup in this
+    same process are stopped as well.  A separate cleanup process cannot own
+    those sockets, but the same order still applies: verify hosts, then stop.
+    """
     if os.name != "nt":
-        raise CaptureError("built-in capture is supported on Windows only")
+        raise CaptureError(
+            "built-in capture is supported on Windows only", code="not_windows", phase="cleanup"
+        )
     home = capture_home()
     state_file = home / "state.json"
     result_file = _result_path(home)
@@ -135,8 +253,13 @@ def cleanup_stale_capture(*, log=print) -> dict:
         active = active_api_mappings(_hosts_text(), API_HOST)
         if active:
             raise CaptureError(
-                "hosts maps the API host but no capture state exists; restore hosts manually or with the other tool first"
+                "hosts maps the API host but no capture state exists; restore hosts manually or with the other tool first",
+                code="external_api_mapping", phase="cleanup", hosts_clean=False,
+                cleanup_complete=False,
             )
+        # No active API mapping exists, so stopping a relay kept from this
+        # process cannot create a black hole.  (Normally this list is empty.)
+        _stop_retained_services(log)
         _cleanup_private_files(home)
         log("[capture] no active capture state; nothing to restore.")
         return {"cleaned": False, "hosts_clean": True}
@@ -146,34 +269,100 @@ def cleanup_stale_capture(*, log=print) -> dict:
         raise CaptureError(
             "could not restore hosts/certificate automatically"
             + detail
-            + f"; state kept at {state_file}. Retry `python -m hd2bluecoin cleanup`."
+            + f"; state kept at {state_file}. Retry `python -m hd2bluecoin cleanup`.",
+            code="hosts_cleanup_failed", phase="cleanup", hosts_clean=False,
+            cert_removed=False if result is not None else None, cleanup_complete=False,
         )
+    # Hosts is verified clean: safe to stop a relay retained from this process
+    # even if removing the CA still needs another attempt.
+    _stop_retained_services(log)
     if not result or not result.get("ok"):
         detail = "" if not result else str(result.get("error", "certificate removal failed"))
         raise CaptureError(
             "hosts is clean, but local CA removal did not verify: "
             + detail
-            + ". State kept; retry `python -m hd2bluecoin cleanup`."
+            + ". State kept; retry `python -m hd2bluecoin cleanup`.",
+            code="certificate_cleanup_failed", phase="cleanup", hosts_clean=True,
+            cert_removed=bool(result and result.get("cert_removed")), cleanup_complete=False,
         )
-    # Hosts is verified clean and the CA is removed; safe to stop/drop private files.
+    # Hosts is verified clean and the CA is removed; safe to drop private files.
     _cleanup_private_files(home)
     log("[capture] stale capture cleaned: hosts restored, local CA trust removed.")
     return {"cleaned": True, "hosts_clean": True, "helper": result}
 
 
-def capture_token(
+def capture_session(
     *,
     timeout: float = 180.0,
     launch_game: bool = False,
     listen_ip: str | None = None,
     crl_port: int | None = None,
     log=print,
+    progress: ProgressCallback | None = None,
+    cancel_event: threading.Event | None = None,
+) -> CaptureResult:
+    """Arm local capture, wait for a live session token, fully restore.
+
+    ``progress`` receives ``CaptureEvent`` objects on the calling (worker)
+    thread; exceptions raised by the callback are ignored.  ``cancel_event`` is
+    checked cooperatively at safe boundaries and while waiting.  Cancellation
+    never skips cleanup and never returns a token unless cleanup verified.
+    """
+    started = time.monotonic()
+
+    def emit(phase: str, message: str, **data: Any) -> None:
+        if progress is None:
+            return
+        try:
+            progress(CaptureEvent(phase=phase, message=message, data=dict(data)))
+        except Exception:
+            pass
+
+    try:
+        token = _capture_session_impl(
+            timeout=timeout, launch_game=launch_game, listen_ip=listen_ip,
+            crl_port=crl_port, log=log, emit=emit, cancel_event=cancel_event,
+        )
+    except CaptureError as exc:
+        emit(
+            "error", str(exc), code=exc.code, error_phase=exc.phase,
+            hosts_clean=exc.hosts_clean, cert_removed=exc.cert_removed,
+            cleanup_complete=exc.cleanup_complete,
+        )
+        raise
+    except KeyboardInterrupt:
+        emit("error", "capture interrupted", code="cancelled", cleanup_complete=None)
+        raise
+    elapsed = round(time.monotonic() - started, 3)
+    emit("complete", "capture succeeded; hosts verified clean, CA removed, services stopped", elapsed_seconds=elapsed)
+    return CaptureResult(
+        token=token, hosts_clean=True, cert_removed=True, elapsed_seconds=elapsed, phase="complete"
+    )
+
+
+def _capture_session_impl(
+    *, timeout: float, launch_game: bool, listen_ip: str | None, crl_port: int | None,
+    log, emit, cancel_event: threading.Event | None,
 ) -> str:
-    """Arm local capture, wait for the test account's live session token, fully restore."""
+    def cancelled() -> bool:
+        return cancel_event is not None and cancel_event.is_set()
+
     if os.name != "nt":
-        raise CaptureError("built-in capture is supported on Windows only")
+        raise CaptureError(
+            "built-in capture is supported on Windows only", code="not_windows",
+            phase="prepare", cleanup_complete=True,
+        )
     if not isinstance(timeout, (int, float)) or isinstance(timeout, bool) or not (5 <= float(timeout) <= 1800):
-        raise CaptureError("capture timeout must be between 5 and 1800 seconds")
+        raise CaptureError(
+            "capture timeout must be between 5 and 1800 seconds", code="invalid_timeout",
+            phase="prepare", cleanup_complete=True,
+        )
+    if cancelled():
+        raise CaptureError(
+            "capture was cancelled before starting; nothing was changed.", code="cancelled",
+            phase="prepare", hosts_clean=True, cert_removed=True, cleanup_complete=True,
+        )
+    emit("preparing", "preparing local capture")
     home = capture_home()
     home.mkdir(parents=True, exist_ok=True)
     try:
@@ -184,34 +373,56 @@ def capture_token(
     # Recover from an earlier crash before inspecting/resolving anything.
     if (home / "state.json").exists():
         log("[capture] found previous capture state; restoring first ...")
+        emit("stale_cleanup", "restoring a previous capture state before starting")
         cleanup_stale_capture(log=log)
+        if cancelled():
+            raise CaptureError(
+                "capture was cancelled after restoring the previous state; nothing else was changed.",
+                code="cancelled", phase="prepare", hosts_clean=True, cert_removed=True,
+                cleanup_complete=True,
+            )
     else:
         active = active_api_mappings(_hosts_text(), API_HOST)
         if active:
             raise CaptureError(
                 "hosts already contains an active mapping for the API host: "
                 + active[0].strip()
-                + ". Restore it before using built-in capture."
+                + ". Restore it before using built-in capture.",
+                code="external_api_mapping", phase="prepare", hosts_clean=False,
+                cleanup_complete=False,
             )
         _cleanup_private_files(home)
 
     # Resolve the real origin BEFORE modifying hosts. This is essential.
+    emit("resolving", "resolving the real API address and local route before hosts is changed")
     origin_ips = resolve_origin_ips(API_HOST)
     if listen_ip:
         try:
             ip = validate_loopback_ipv4(listen_ip)
         except CertificateError as exc:
-            raise CaptureError(str(exc)) from exc
+            raise CaptureError(
+                str(exc), code="invalid_listen_ip", phase="prepare", cleanup_complete=True
+            ) from exc
     else:
         ip = local_ip_for_route(origin_ips[0])
+    if cancelled():
+        raise CaptureError(
+            "capture was cancelled before certificates were prepared; nothing was changed.",
+            code="cancelled", phase="prepare", hosts_clean=True, cert_removed=True,
+            cleanup_complete=True,
+        )
 
+    emit("certificates", "generating ephemeral CA, leaf, CRL and private state")
     try:
         crl_p = pick_crl_port(crl_port)
         cert_dir = home / "certs"
         meta = generate_capture_certs(cert_dir, host=API_HOST, crl_port=crl_p)
     except (CertificateError, OSError) as exc:
         _cleanup_private_files(home)
-        raise CaptureError(f"could not prepare capture certificates: {exc}") from exc
+        raise CaptureError(
+            f"could not prepare capture certificates: {exc}", code="certificate_prepare_failed",
+            phase="certificates", cleanup_complete=True,
+        ) from exc
 
     state_file = home / "state.json"
     result_file = _result_path(home)
@@ -233,11 +444,19 @@ def capture_token(
         "prepared_at": _now_iso(),
     }
     _write_state(state_file, state)
+    if cancelled():
+        _cleanup_private_files(home)
+        raise CaptureError(
+            "capture was cancelled before local services were started; nothing was changed.",
+            code="cancelled", phase="starting", hosts_clean=True, cert_removed=True,
+            cleanup_complete=True,
+        )
 
     crl_server: CRLServer | None = None
     proxy: CaptureProxyServer | None = None
     armed = False
     failed_cleanup = False
+    emit("starting", "starting the loopback CRL server and local TLS relay")
     try:
         crl_server = CRLServer(meta["crl_der"], crl_p)
         crl_server.start()
@@ -257,51 +476,136 @@ def capture_token(
         _cleanup_private_files(home)
         raise CaptureError(
             f"could not start local capture services on {ip}: {exc}. "
-            "Ensure port 443 is free and the listen IP is local; no hosts change was made."
+            "Ensure port 443 is free and the listen IP is local; no hosts change was made.",
+            code="services_start_failed", phase="starting", hosts_clean=True,
+            cert_removed=True, cleanup_complete=True,
         ) from exc
 
+    if cancelled():
+        # Nothing has been armed. These listeners/private files are local only;
+        # stopping them and deleting our own prepared state needs no UAC.
+        if proxy is not None:
+            proxy.stop()
+        if crl_server is not None:
+            crl_server.stop()
+        _cleanup_private_files(home)
+        log("[capture] cancelled before UAC; local services stopped, no system change was made.")
+        raise CaptureError(
+            "capture was cancelled before arming; local services stopped, no hosts or CA change was made.",
+            code="cancelled", phase="starting", hosts_clean=True, cert_removed=True,
+            cleanup_complete=True,
+        )
+
     token: str | None = None
+    failure: CaptureError | None = None
+    interrupted = False
+    arm_not_started = False
+    disarm_result: dict | None = None
+    hosts_clean = False
     log(f"[capture] local CRL: http://127.0.0.1:{crl_p}/ca.crl")
     log(f"[capture] local TLS relay listening: {ip}:443 -> {', '.join(origin_ips)}:443 (verified TLS)")
     log("[capture] requesting one UAC elevation for temporary hosts mapping + local CA trust ...")
+    emit("arming", "requesting one UAC elevation for temporary hosts mapping and local CA trust")
     try:
         try:
-            arm_result = run_privileged_helper("arm", state_file=state_file, result_file=result_file)
-        except ElevationError as exc:
-            raise CaptureError(f"arming was not authorized: {exc}") from exc
-        if not arm_result.get("ok"):
-            raise CaptureError("arming helper failed: " + str(arm_result.get("error", "unknown error")))
-        armed = True
-        state["phase"] = "armed"
-        state["armed_at"] = _now_iso()
-        _write_state(state_file, state)
-        log(f"[capture] armed. hosts now maps {API_HOST} -> {ip}; CA trust installed for this session.")
-        if launch_game:
             try:
-                os.startfile("steam://rungameid/553850")  # type: ignore[attr-defined]
-                log("[capture] requested Steam launch of Helldivers 2.")
+                arm_result = run_privileged_helper("arm", state_file=state_file, result_file=result_file)
+            except ElevationNotStarted as exc:
+                # Proven: the elevated process never started.  We still check
+                # hosts independently in cleanup before skipping the helper.
+                arm_not_started = True
+                failure = CaptureError(
+                    f"arming was not authorized: {exc}", code="arm_not_authorized", phase="arming",
+                )
+            except ElevationError as exc:
+                failure = CaptureError(
+                    f"arming was not authorized: {exc}", code="arm_not_authorized", phase="arming",
+                )
             except Exception as exc:
-                log(f"[capture] could not request Steam launch ({type(exc).__name__}); start the game manually.")
-        log(
-            f"[capture] waiting up to {int(timeout)}s for a Stingray request containing "
-            "`Authorization: session <UUID>`. Start/login with your own test account; make normal in-game requests."
-        )
-        deadline = time.monotonic() + float(timeout)
-        try:
-            while time.monotonic() < deadline:
-                remaining = max(0.0, min(0.25, deadline - time.monotonic()))
-                token = proxy.wait_for_token(remaining)
-                if token:
-                    break
+                failure = CaptureError(
+                    f"arming helper failed: {type(exc).__name__}: {exc}", code="arm_failed", phase="arming",
+                )
+            else:
+                if not arm_result.get("ok"):
+                    failure = CaptureError(
+                        "arming helper failed: " + str(arm_result.get("error", "unknown error")),
+                        code="arm_failed", phase="arming",
+                    )
+                else:
+                    armed = True
+                    state["phase"] = "armed"
+                    state["armed_at"] = _now_iso()
+                    _write_state(state_file, state)
+                    log(f"[capture] armed. hosts now maps {API_HOST} -> {ip}; CA trust installed for this session.")
+                    emit(
+                        "armed",
+                        "armed: click Open game (or restart the game yourself) and sign in with the test account",
+                        timeout=float(timeout),
+                    )
+                    if launch_game:
+                        try:
+                            os.startfile("steam://rungameid/553850")  # type: ignore[attr-defined]
+                            log("[capture] requested Steam launch of Helldivers 2.")
+                        except Exception as exc:
+                            log(f"[capture] could not request Steam launch ({type(exc).__name__}); start the game manually.")
+                    log(
+                        f"[capture] waiting up to {int(timeout)}s for a Stingray request containing "
+                        "`Authorization: session <UUID>`. Start/login with your own test account; make normal in-game requests."
+                    )
+                    emit("waiting", "waiting for the game to make a new request through the local relay", timeout=float(timeout))
+                    deadline = time.monotonic() + float(timeout)
+                    while time.monotonic() < deadline:
+                        if cancelled():
+                            break
+                        remaining = max(0.0, min(0.25, deadline - time.monotonic()))
+                        token = proxy.wait_for_token(remaining)
+                        if token:
+                            break
+                    if token is not None:
+                        emit("captured", "observed a Stingray session token (value withheld)")
         except KeyboardInterrupt:
+            interrupted = True
+            token = proxy.token if proxy is not None else None
             log("[capture] interrupted; restoring network before exiting.")
-            token = proxy.token
+        except CaptureError as exc:
+            if failure is None:
+                failure = exc
+        except Exception as exc:
+            if failure is None:
+                failure = CaptureError(
+                    f"capture failed unexpectedly: {type(exc).__name__}: {exc}",
+                    code="capture_failed", phase="capturing",
+                )
     finally:
-        # IMPORTANT: never set the stop flag before hosts has been restored and
-        # verified clean. A failed restore must leave the relay alive.
-        disarm_result, hosts_clean = _disarm_with_helper(home, log)
+        emit("cleanup", "restoring hosts first, then removing local CA trust and stopping services")
+        try:
+            disarm_result = None
+            hosts_clean = False
+            if not armed and arm_not_started:
+                # Trusted evidence: no elevated process was ever created, so our
+                # CA was never installed and hosts was never modified by us.
+                # Confirm hosts is still clean; only then skip a redundant UAC.
+                try:
+                    text = _hosts_text()
+                    if not active_api_mappings(text, API_HOST) and HOSTS_MARKER not in text:
+                        disarm_result = {
+                            "ok": True, "action": "disarm", "hosts_clean": True,
+                            "cert_removed": True, "hosts_modified": False,
+                            "cert_installed": False, "active_mappings_remaining": 0,
+                        }
+                        hosts_clean = True
+                        log("[capture] elevation was not started and hosts is verified clean; no cleanup UAC needed.")
+                except CaptureError:
+                    pass
+            if not hosts_clean:
+                disarm_result, hosts_clean = _disarm_with_helper(home, log)
+        except Exception as exc:
+            log(f"[capture] cleanup helper error: {type(exc).__name__}: {exc}")
+            disarm_result, hosts_clean = None, False
+
         if not hosts_clean:
             failed_cleanup = True
+            _retain_services(proxy, crl_server)
             log(
                 "[capture] CRITICAL: hosts restore did not verify. The local relay is intentionally "
                 "left running in this process to avoid a network black hole. Fix hosts (retry cleanup) "
@@ -309,9 +613,15 @@ def capture_token(
             )
         else:
             if proxy is not None:
-                proxy.stop()
+                try:
+                    proxy.stop()
+                except Exception as exc:
+                    log(f"[capture] relay stop error: {type(exc).__name__}: {exc}")
             if crl_server is not None:
-                crl_server.stop()
+                try:
+                    crl_server.stop()
+                except Exception as exc:
+                    log(f"[capture] CRL stop error: {type(exc).__name__}: {exc}")
             cert_removed = bool(disarm_result and disarm_result.get("cert_removed"))
             if cert_removed:
                 _cleanup_private_files(home)
@@ -321,22 +631,78 @@ def capture_token(
                 log(
                     "[capture] WARNING: hosts restored and relay stopped, but local CA removal did not verify"
                     + (f" ({detail})" if detail else "")
-                    + ". State retained; run `python -m hd2bluecoin cleanup`."
+                    + ". State retained; run `python -m hd2bluecoin cleanup`.",
                 )
 
-    if failed_cleanup:
-        raise CaptureError("hosts cleanup failed; relay left running. Retry `python -m hd2bluecoin cleanup`.")
-    if not disarm_result or not disarm_result.get("ok"):
-        raise CaptureError(
-            "captured session was not returned because local CA cleanup was incomplete; "
-            "run `python -m hd2bluecoin cleanup` and retry capture."
-        )
-    if token is None:
-        raise CaptureError(
-            "capture timed out or was interrupted before a Stingray session token was observed; "
-            "hosts and local trust were cleaned up."
-        )
+    if failure is None:
+        if failed_cleanup:
+            failure = CaptureError(
+                "hosts cleanup failed; relay left running. Retry `python -m hd2bluecoin cleanup`.",
+                code="hosts_cleanup_failed", phase="cleanup", hosts_clean=False,
+                cert_removed=False, cleanup_complete=False,
+            )
+        elif not disarm_result or not disarm_result.get("ok"):
+            failure = CaptureError(
+                "captured session was not returned because local CA cleanup was incomplete; "
+                "run `python -m hd2bluecoin cleanup` and retry capture.",
+                code="certificate_cleanup_failed", phase="cleanup", hosts_clean=True,
+                cert_removed=False, cleanup_complete=False,
+            )
+        elif token is None:
+            if interrupted or cancelled():
+                failure = CaptureError(
+                    "capture was cancelled before a Stingray session token was observed; "
+                    "hosts and local trust were cleaned up.",
+                    code="cancelled", phase="waiting", hosts_clean=True, cert_removed=True,
+                    cleanup_complete=True,
+                )
+            else:
+                failure = CaptureError(
+                    "capture timed out or was interrupted before a Stingray session token was observed; "
+                    "hosts and local trust were cleaned up.",
+                    code="timeout", phase="waiting", hosts_clean=True, cert_removed=True,
+                    cleanup_complete=True,
+                )
+    else:
+        if failed_cleanup:
+            failure = CaptureError(
+                f"{failure}; additionally, hosts cleanup failed and the local relay is intentionally left running. "
+                "Retry `python -m hd2bluecoin cleanup`.",
+                code="hosts_cleanup_failed", phase="cleanup", hosts_clean=False,
+                cert_removed=False, cleanup_complete=False, detail=failure.code,
+            )
+        elif not disarm_result or not disarm_result.get("ok"):
+            failure = CaptureError(
+                f"{failure}; additionally, local CA cleanup did not verify. "
+                "Run `python -m hd2bluecoin cleanup` and retry capture.",
+                code="certificate_cleanup_failed", phase="cleanup", hosts_clean=True,
+                cert_removed=False, cleanup_complete=False, detail=failure.code,
+            )
+        else:
+            failure.hosts_clean = True
+            failure.cert_removed = True
+            failure.cleanup_complete = True
+    if failure is not None:
+        raise failure
+    assert token is not None
     return token
+
+
+def capture_token(
+    *,
+    timeout: float = 180.0,
+    launch_game: bool = False,
+    listen_ip: str | None = None,
+    crl_port: int | None = None,
+    log=print,
+    progress: ProgressCallback | None = None,
+    cancel_event: threading.Event | None = None,
+) -> str:
+    """Compatibility wrapper returning only the captured token."""
+    return capture_session(
+        timeout=timeout, launch_game=launch_game, listen_ip=listen_ip, crl_port=crl_port,
+        log=log, progress=progress, cancel_event=cancel_event,
+    ).token
 
 
 def write_token_file(path: str | Path, token: str) -> Path:

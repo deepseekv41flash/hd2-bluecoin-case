@@ -25,6 +25,7 @@ from .client import (
 )
 from .elevation import ElevationError
 from .paths import default_token_file
+from . import runtime
 from .keyblock import (
     KeyblockError,
     extract_legacy_keyblock,
@@ -204,18 +205,9 @@ def _cmd_redeem(args) -> int:
     return 0 if report["ok"] else 1
 
 
-def _path_inside(child: Path, parent: Path) -> bool:
-    try:
-        child.resolve().relative_to(parent.resolve())
-        return True
-    except ValueError:
-        return False
-
-
 def _cmd_capture(args) -> int:
     out = Path(args.out).expanduser()
-    package_root = Path(__file__).resolve().parent.parent
-    if _path_inside(out, package_root):
+    if runtime.is_protected_path(out):
         print("error: --out for the captured token must be outside the repository/package tree", file=sys.stderr)
         return 2
     try:
@@ -251,6 +243,14 @@ def _cmd_cleanup(_args) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    # A frozen exe re-enters itself with this private flag for the elevated
+    # helper.  Handle it before argparse so no CLI/GUI arguments are parsed
+    # and no window is shown by the windowed build.
+    from ._privileged import maybe_run_helper
+
+    helper_code = maybe_run_helper(argv)
+    if helper_code is not None:
+        return helper_code
     args = build_parser().parse_args(argv)
     if args.command == "capture":
         return _cmd_capture(args)

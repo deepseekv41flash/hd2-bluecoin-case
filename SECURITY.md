@@ -6,7 +6,7 @@
 
 ## 内置抓包的系统权限与恢复
 
-`python -m hd2bluecoin capture` 会请求一次 UAC，由受限的提权助手：
+`python -m hd2bluecoin capture` 或 GUI 的“开始抓取会话”会请求一次 UAC，由受限的提权助手：
 
 - 把该次抓包临时生成的 CA 证书加入 `LocalMachine\Root`；
 - 在系统 hosts 末尾追加一行带唯一标记 `# hd2-bluecoin-case` 的映射；
@@ -15,6 +15,12 @@
 正常成功、超时或失败时，产品先移除并验证 hosts 映射，再移除 CA 信任，最后才停中继。**不要在 armed 状态强杀进程或断电**：如果恢复未验证，产品会故意保留中继以避免该 API 域名被 hosts 指到无监听端口。遇到中断或残留，请运行 `python -m hd2bluecoin cleanup`；若状态已丢失，需以管理员手动删除 hosts 中含 `# hd2-bluecoin-case` 的行与受信任根存储中主题为 `HD2 BlueCoin Case Local Capture CA` 的证书。不要在抓包期间运行其他会改 hosts/证书存储的工具。
 
 抓包会看到经本机中继的该 API 流量请求头；实现只提取 `Authorization: session <UUID>`，不记录请求/响应正文、不代理其他域名。抓包状态、临时证书私钥与捕获的 token 都位于用户私有目录/仓外，不应复制进仓库或公开日志。live 验证结束后应删除捕获的 token 文件。
+
+**GUI 的会话生命周期**：图形界面把抓取得到的 token 只留在进程内存，不写入 token 文件、不显示原值、不放入剪贴板或命令行；点击“完成”、开始新一轮或关闭窗口会清除内存中的 token 与签名材料。界面只显示长度 36 与 `sha256` 前 8 位。
+
+**清理未完成时的保护**：GUI 在 hosts 未验证干净时会让中继继续运行，并阻止直接关闭窗口（关闭会先请求取消/清理）；请使用始终可见的“清理残留”并等待验证结果。源码与冻结 exe 使用同一套 `_privileged` 校验；冻结版通过 `--internal-privileged-helper` 让同一个 exe 重新进入助手模式，不通过命令行传入任意主机、路径或证书。0.2.0-alpha.1 起，只有确认 UAC 根本没启动（`ElevationNotStarted`）且独立复核 hosts 仍干净时，才跳过多余的第二次清理 UAC；其他授权失败仍按保守清理处理。
+
+**GUI 诊断导出**：默认只导出白名单字段与经清洗的日志（版本、状态、阶段事件、HTTP 状态、`HashStatus`、accepted/rewarded、`mixId`/`amount`、错误字段、脱敏消息）；不含 token、`X-Signature`、请求字段/body、响应正文、账号 ID 或 keyblock，并把外网 IP 与用户目录替换为占位符。它仍是本机故障诊断数据，分享前请确认没有你不愿公开的环境信息。
 
 ## 秘密边界
 
@@ -27,7 +33,13 @@
 
 本仓源码不含生产 512 字节块；默认在运行时从你自己安装的 `helldivers2.exe` 静态解码，不写回仓库。`redeem` 默认 dry-run 不联网；`--confirm-send` 才会发送每条活动请求。token 只从你指定的私有文件读取，程序输出/脱敏报告仅保留掩码与摘要，不保存响应正文。
 
-`--out` 报告虽然脱敏，也建议放仓外私有目录。token 用完或结束会话后请删除私有 token 文件并退出测试号会话。`.gitignore` 仅辅助，不是秘密保护证明；[`tools/check_hygiene.py`](tools/check_hygiene.py) 可在提交前做结构检查和可选本地 denylist。
+`--out` 报告虽然脱敏（不含 token/Authorization/keyblock/响应正文），但仍含 `X-Signature`、`ct`、请求字段等现场数据，按私有日志保管并放仓外私有目录。CLI 的 token 用完或结束会话后请删除私有 token 文件并退出测试号会话；GUI 不写 token 文件。`.gitignore` 仅辅助，不是秘密保护证明；[`tools/check_hygiene.py`](tools/check_hygiene.py) 可在提交前做结构检查和可选本地 denylist。
+
+## 便携包、签名与更新
+
+- 0.2.0-alpha.1 的 PyInstaller onedir 便携包是**未签名**的本地构建，尚无 GitHub Release、自动更新或更新提示。只从官方仓库或你信任的构建获取，并用 `SHA256SUMS.txt` / `Get-FileHash` 核对 ZIP；未签名 exe 修改 hosts 与根存储时更可能被 SmartScreen 或安全软件拦截，不要为此关闭实时防护。
+- 便携包内的第三方组件与许可原文见 `THIRD_PARTY_NOTICES.txt` 与 `licenses/`；`BUILD_INFO.txt` 记录版本、提交与构建环境。不要打包游戏 exe、真实 512 字节块、token、私有报告或 denylist；对应源码须按 GPLv3 随分发提供。
+- 便携版 CLI 的 `capture --out` 同样拒绝写入解压后的安装目录与 `_internal` 资源目录；只允许写到用户选定的安装树之外的位置。
 
 ## 如果你误提交了活凭据
 

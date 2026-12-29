@@ -24,3 +24,7 @@ __pycache__/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Local build outputs
+build/
+dist/

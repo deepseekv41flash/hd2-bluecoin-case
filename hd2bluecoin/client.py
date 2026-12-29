@@ -70,7 +70,7 @@ def read_session_token(path: str | Path) -> str:
     if not UUID_RE.fullmatch(text):
         raise ClientError(
             "token file must contain the 36-character session UUID "
-            "(created by hd2-signature-lab's capture/extract_session_token.py)"
+            "(obtain one with the built-in `hd2-bluecoin capture` command or a current session UUID)"
         )
     return text
 

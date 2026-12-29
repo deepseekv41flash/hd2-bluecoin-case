@@ -1,0 +1,235 @@
+from __future__ import annotations
+
+import json
+import os
+import tempfile
+import unittest
+import uuid
+from pathlib import Path
+from unittest import mock
+
+from hd2bluecoin import gui_model as gm
+from hd2bluecoin.capture import CaptureError, CaptureEvent
+from hd2bluecoin.constants import API_HOST, HOSTS_MARKER
+from hd2bluecoin.keyblock import KeyblockError
+
+TOKEN = str(uuid.uuid5(uuid.NAMESPACE_URL, "hd2-bluecoin-case-test/gui-model-session"))
+
+
+class SanitizationTests(unittest.TestCase):
+    def test_scrub_text_removes_token_uuid_auth_userprofile_and_external_ips(self) -> None:
+        raw = (
+            "Authorization: session " + TOKEN + "\n"
+            "path C:\\Users\\Admin\\AppData\\Local\\x 192.168.1.20 and 127.0.0.1 and 203.0.113.10 uuid " + TOKEN
+        )
+        out = gm.scrub_text(raw, token=TOKEN)
+        self.assertNotIn(TOKEN[:13], out)
+        self.assertIn("Authorization: session <redacted>", out)
+        self.assertIn("<USERPROFILE>", out)
+        self.assertNotIn("Admin", out)
+        self.assertIn("127.0.0.1", out)
+        self.assertNotIn("192.168.1.20", out)
+        self.assertNotIn("203.0.113.10", out)
+
+    def test_sanitize_report_drops_signature_payload_hashes_and_account_fields(self) -> None:
+        report = {
+            "ok": True, "host": API_HOST, "path": "/api/Operation/Mission/ActivityV2", "method": "POST",
+            "key_id": "t8w6", "keyblock_bytes": 512, "activity_total": 3, "requests_sent": 1,
+            "stopped_reason": None, "token_masked": "sha8=deadbeef", "ua_sha256": "ua-hash",
+            "activities": [{
+                "activity_id": 2140130854, "status": 200, "hash_status": "SignatureValid",
+                "accepted": True, "rewarded": True, "elapsed_seconds": 0.1,
+                "ct": 123456, "x_signature": "secret-signature", "request_payload": {"uniqueId": 99},
+                "request_body_sha256": "req-hash", "response_bytes": 1, "response_sha256": "resp-hash",
+                "network_error": "bad session " + TOKEN,
+                "error_fields": {"message": "token " + TOKEN},
+                "rewards": [{"mixId": 1, "amount": 2, "platformAccountId": "999"}],
+            }],
+        }
+        out = gm.sanitize_report(report, token=TOKEN)
+        assert out is not None
+        text = json.dumps(out)
+        for forbidden in ("secret-signature", "uniqueId", "req-hash", "resp-hash", "platformAccountId",
+                          "ua_sha256", "token_masked", TOKEN, "x_signature", "request_payload"):
+            self.assertNotIn(forbidden, text)
+        self.assertEqual(out["activities"][0]["rewards"], [{"mixId": 1, "amount": 2}])
+        self.assertEqual(out["activities"][0]["status"], 200)
+        self.assertIn("<redacted-session>", out["activities"][0]["network_error"])
+        self.assertIn("<redacted-session>", out["activities"][0]["error_fields"]["message"])
+
+    def test_build_diagnostics_is_whitelisted_and_scrubbed(self) -> None:
+        status = gm.ready_status("就绪", "on C:\\Users\\Admin\\x 10.1.2.3")
+        events = [
+            CaptureEvent("armed", "armed", {"timeout": 180.0, "token": TOKEN, "extra": "drop-me"}),
+            CaptureEvent("error", "boom " + TOKEN, {
+                "code": "timeout", "error_phase": "waiting", "hosts_clean": True,
+                "cert_removed": True, "cleanup_complete": True, "extra": "drop-me",
+            }),
+        ]
+        report = {
+            "ok": True, "activity_total": 1, "requests_sent": 1, "stopped_reason": None,
+            "activities": [{"activity_id": 1, "status": 200, "hash_status": "SignatureValid",
+                            "accepted": True, "rewarded": True, "x_signature": "sig-secret",
+                            "rewards": [{"mixId": 5, "amount": 6}]}],
+        }
+        error = CaptureError("failed " + TOKEN, code="timeout", phase="waiting", hosts_clean=True,
+                             cert_removed=True, cleanup_complete=True)
+        out = gm.build_diagnostics(
+            version="0.2.0-alpha.1", status=status, phase="capture_error", events=events,
+            report=report, messages=["log " + TOKEN, "C:\\Users\\Admin\\x", "10.0.0.5"],
+            token=TOKEN, capture_outcome={"token_sha8": "deadbeef", "hosts_clean": True},
+            capture_error=error, cleanup_error=None,
+        )
+        text = json.dumps(out, ensure_ascii=False)
+        for forbidden in (TOKEN, "sig-secret", "drop-me", "Admin", "10.0.0.5"):
+            self.assertNotIn(forbidden, text)
+        self.assertEqual(out["schema"], "hd2bluecoin-diagnostics-v1")
+        self.assertEqual(out["app_version"], "0.2.0-alpha.1")
+        self.assertEqual(out["events"][0]["data"], {"timeout": 180.0})
+        self.assertEqual(out["events"][1]["data"]["code"], "timeout")
+        self.assertNotIn("extra", out["events"][1]["data"])
+        self.assertIn("<redacted-session>", out["capture"]["error"]["message"])
+        self.assertEqual(out["capture"]["outcome"]["token_sha8"], "deadbeef")
+        self.assertEqual(out["report"]["activities"][0]["rewards"], [{"mixId": 5, "amount": 6}])
+
+
+class StatusInspectionTests(unittest.TestCase):
+    def _status(self, *, hosts_text: str | None, state_present: bool, ca_present: bool | None):
+        with tempfile.TemporaryDirectory(prefix="hd2bc-gui-status-") as td:
+            root = Path(td)
+            home = root / "capture"
+            home.mkdir()
+            if state_present:
+                (home / "state.json").write_text("{}", encoding="utf-8")
+            hosts = root / "hosts"
+            if hosts_text is not None:
+                hosts.write_bytes(hosts_text.encode("latin-1"))
+            with mock.patch.object(gm, "capture_home", return_value=home), \
+                 mock.patch.object(gm, "system_hosts_path", return_value=hosts), \
+                 mock.patch.object(gm, "detect_capture_ca", return_value=ca_present):
+                return gm.inspect_system_status()
+
+    def test_clean_hosts_no_state_no_ca_is_ready(self) -> None:
+        status = self._status(hosts_text="# hosts\r\n127.0.0.1 localhost\r\n", state_present=False, ca_present=False)
+        self.assertEqual(status.level, "ready")
+        self.assertTrue(status.can_capture)
+        self.assertFalse(status.needs_cleanup)
+
+    def test_state_present_requires_cleanup(self) -> None:
+        status = self._status(hosts_text="clean", state_present=True, ca_present=True)
+        self.assertEqual(status.level, "needs_cleanup")
+        self.assertTrue(status.needs_cleanup)
+        self.assertFalse(status.can_capture)
+
+    def test_active_api_mapping_blocks(self) -> None:
+        hosts = "192.168.10.20 " + API_HOST + " " + HOSTS_MARKER + "\r\n"
+        status = self._status(hosts_text=hosts, state_present=False, ca_present=False)
+        self.assertEqual(status.level, "blocked")
+        self.assertFalse(status.can_capture)
+        self.assertIn("其他映射", status.headline)
+
+    def test_orphan_capture_ca_blocks(self) -> None:
+        status = self._status(hosts_text="clean", state_present=False, ca_present=True)
+        self.assertEqual(status.level, "blocked")
+        self.assertIn("临时根证书", status.headline)
+        self.assertFalse(status.can_capture)
+
+    def test_unreadable_hosts_blocks(self) -> None:
+        status = self._status(hosts_text=None, state_present=False, ca_present=False)
+        self.assertEqual(status.level, "blocked")
+        self.assertIn("hosts", status.headline)
+        self.assertFalse(status.can_capture)
+
+    def test_unknown_ca_detection_does_not_block_capture(self) -> None:
+        status = self._status(hosts_text="clean", state_present=False, ca_present=None)
+        self.assertEqual(status.level, "ready")
+        self.assertTrue(status.can_capture)
+        self.assertIsNone(status.ca_present)
+
+    def test_detect_capture_ca_parses_certutil(self) -> None:
+        proc = mock.Mock(returncode=0, stdout=b"Subject: CN=" + gm.CAPTURE_CA_SUBJECT.encode("ascii"))
+        with mock.patch.object(gm.subprocess, "run", return_value=proc) as run:
+            self.assertTrue(gm.detect_capture_ca())
+        self.assertIn("-store", run.call_args.args[0])
+        proc2 = mock.Mock(returncode=0, stdout=b"Subject: CN=Other")
+        with mock.patch.object(gm.subprocess, "run", return_value=proc2):
+            self.assertFalse(gm.detect_capture_ca())
+        with mock.patch.object(gm.subprocess, "run", side_effect=OSError("missing")):
+            self.assertIsNone(gm.detect_capture_ca())
+
+
+class ErrorTranslationTests(unittest.TestCase):
+    def test_every_guide_code_has_nonempty_headline_and_detail(self) -> None:
+        for code, (headline, detail) in gm.CAPTURE_ERROR_GUIDE.items():
+            with self.subTest(code=code):
+                self.assertTrue(headline)
+                self.assertTrue(detail)
+                err = CaptureError("raw detail", code=code)
+                self.assertEqual(gm.explain_capture_error(err), (headline, detail))
+
+    def test_capture_error_incomplete_cleanup_adds_warning(self) -> None:
+        err = CaptureError("x", code="timeout", cleanup_complete=False)
+        _, detail = gm.explain_capture_error(err)
+        self.assertIn("清理尚未完成", detail)
+        _, detail2 = gm.explain_capture_error(CaptureError("x", code="hosts_cleanup_failed", cleanup_complete=False))
+        self.assertEqual(detail2.count("清理尚未完成"), 0)
+
+    def test_activity_failure_hints(self) -> None:
+        self.assertIn("401", gm.activity_failure_hint({"status": 401, "accepted": False}))
+        self.assertIn("重新抓取", gm.activity_failure_hint({"status": 401, "accepted": False}))
+        self.assertIn("SignatureInvalid", gm.activity_failure_hint({
+            "status": 422, "accepted": False, "hash_status": "SignatureInvalid"}))
+        self.assertIn("404", gm.activity_failure_hint({"status": 404, "accepted": False}))
+        self.assertIn("网络/TLS", gm.activity_failure_hint({"status": None, "network_error": "timeout"}))
+        self.assertIn("没有奖励", gm.activity_failure_hint({"status": 200, "accepted": True, "rewarded": False}))
+        self.assertIn("HashStatus", gm.activity_failure_hint({"status": 200, "accepted": False, "hash_status": None}))
+        self.assertIn("429", gm.activity_failure_hint({"status": 429, "accepted": False}))
+
+    def test_stopped_reason_summary(self) -> None:
+        ok = {"stopped_reason": None, "activities": []}
+        self.assertIn("三条请求均被服务器接受", gm.describe_stopped_reason(ok))
+        report = {"stopped_reason": "no_rewards", "activities": [{"activity_id": 170839374, "status": 200, "accepted": True, "rewarded": False}]}
+        text = gm.describe_stopped_reason(report)
+        self.assertIn("没有奖励", text)
+        self.assertIn("170839374", text)
+        self.assertIn("不会自动发送剩余活动", text)
+
+    def test_preview_error_translation(self) -> None:
+        self.assertIn("helldivers2.exe", gm.explain_preview_error(gm.GameNotFoundError("x"))[1])
+        mapped = gm.explain_preview_error(KeyblockError("legacy signing table RVA is not mapped in this executable"))
+        self.assertIn("build 47662", mapped[1])
+        self.assertIn("尚未适配", mapped[1])
+        pe = gm.explain_preview_error(KeyblockError("expected a PE32+ (x64) executable"))
+        self.assertIn("64 位", pe[0])
+        self.assertIn("无法读取游戏 exe", gm.explain_preview_error(OSError("denied"))[0])
+
+    def test_load_signing_material_auto_and_manual_paths(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="hd2bc-gui-exe-") as td:
+            exe = Path(td) / "helldivers2.exe"
+            exe.write_bytes(b"stub")
+            block = bytes(range(256)) * 2
+            with mock.patch.object(gm, "find_game_exe", return_value=exe), \
+                 mock.patch.object(gm, "extract_legacy_keyblock", return_value=block) as extract:
+                kb, found = gm.load_signing_material()
+            self.assertEqual(kb, block)
+            self.assertEqual(found, exe)
+            extract.assert_called_once_with(exe)
+            with mock.patch.object(gm, "find_game_exe", side_effect=AssertionError("should not auto-detect")), \
+                 mock.patch.object(gm, "extract_legacy_keyblock", return_value=block):
+                kb2, found2 = gm.load_signing_material(exe)
+            self.assertEqual(kb2, block)
+            self.assertEqual(found2, exe)
+            with mock.patch.object(gm, "find_game_exe", return_value=None):
+                with self.assertRaises(gm.GameNotFoundError):
+                    gm.load_signing_material()
+            with self.assertRaises(gm.GameNotFoundError):
+                gm.load_signing_material(Path(td) / "missing.exe")
+
+    def test_request_steam_launch_uses_game_uri(self) -> None:
+        with mock.patch.object(gm.os, "startfile", create=True) as startfile:
+            gm.request_steam_launch()
+        startfile.assert_called_once_with("steam://rungameid/553850")
+
+
+if __name__ == "__main__":
+    unittest.main()

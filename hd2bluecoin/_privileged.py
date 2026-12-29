@@ -28,6 +28,7 @@ from .hostsfile import (
     system_hosts_path,
 )
 from .paths import capture_home
+from .runtime import HELPER_FLAG
 
 _THUMB_RE = re.compile(r"^[0-9A-F]{40}$")
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -273,6 +274,18 @@ def main(argv: list[str] | None = None) -> int:
     except Exception:
         return 3
     return 0 if result.get("ok") else 1
+
+
+def maybe_run_helper(argv: list[str] | None = None) -> int | None:
+    """Run the helper only when the private first argument matches.
+
+    Used by both entry points before parsing CLI/GUI arguments.  Returns None
+    for an ordinary invocation, otherwise the helper's process exit code.
+    """
+    args = list(sys.argv[1:] if argv is None else argv)
+    if not args or args[0] != HELPER_FLAG:
+        return None
+    return main(args[1:])
 
 
 if __name__ == "__main__":

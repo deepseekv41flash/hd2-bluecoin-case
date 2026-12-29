@@ -10,9 +10,20 @@ import sys
 from ctypes import wintypes
 from pathlib import Path
 
+from . import runtime
+
 
 class ElevationError(RuntimeError):
     pass
+
+
+class ElevationNotStarted(ElevationError):
+    """The elevated helper process was never created (e.g. UAC cancelled).
+
+    Callers may use this as trusted evidence that the helper could not have
+    changed hosts or the certificate store, provided they independently verify
+    hosts stayed clean before skipping a redundant cleanup UAC.
+    """
 
 
 def is_admin() -> bool:
@@ -24,7 +35,10 @@ def is_admin() -> bool:
 
 def _run_direct(args: list[str], cwd: str) -> int:
     flags = 0x08000000 if os.name == "nt" else 0  # CREATE_NO_WINDOW
-    proc = subprocess.run(args, cwd=cwd, creationflags=flags, check=False)
+    try:
+        proc = subprocess.run(args, cwd=cwd, creationflags=flags, check=False)
+    except OSError as exc:
+        raise ElevationNotStarted(f"could not start privileged helper: {exc}") from exc
     return int(proc.returncode)
 
 
@@ -73,8 +87,8 @@ def _run_shell_execute_ex(args: list[str], cwd: str) -> int:
     if not shell32.ShellExecuteExW(ctypes.byref(info)):
         error = ctypes.get_last_error()
         if error == 1223:  # ERROR_CANCELLED
-            raise ElevationError("UAC elevation was cancelled; no hosts/certificate change was made")
-        raise ElevationError(f"could not start elevated helper (Windows error {error})")
+            raise ElevationNotStarted("UAC elevation was cancelled; no hosts/certificate change was made")
+        raise ElevationNotStarted(f"could not start elevated helper (Windows error {error})")
     handle = info.hProcess
     if not handle:
         raise ElevationError("elevated helper started without a process handle")
@@ -90,8 +104,22 @@ def _run_shell_execute_ex(args: list[str], cwd: str) -> int:
         kernel32.CloseHandle(handle)
 
 
+def build_helper_args(action: str, *, state_file: Path, result_file: Path) -> list[str]:
+    """Arguments that make the current executable run the privileged helper.
+
+    In a source tree this is ``python -m hd2bluecoin._privileged ...``.  In a
+    frozen application ``sys.executable`` is the application exe, so the same
+    exe is re-entered through a private first argument and dispatches to
+    ``_privileged.main`` before any CLI/GUI code runs.
+    """
+    tail = [action, "--state-file", str(state_file), "--result-file", str(result_file)]
+    if runtime.is_frozen():
+        return [runtime.HELPER_FLAG, *tail]
+    return ["-m", "hd2bluecoin._privileged", *tail]
+
+
 def run_privileged_helper(action: str, *, state_file: Path, result_file: Path) -> dict:
-    """Run hd2bluecoin._privileged with admin rights and return its JSON report."""
+    """Run the privileged helper with admin rights and return its JSON report."""
     if action not in ("arm", "disarm"):
         raise ElevationError(f"unsupported privileged action: {action}")
     try:
@@ -100,18 +128,18 @@ def run_privileged_helper(action: str, *, state_file: Path, result_file: Path) -
         pass
     except OSError as exc:
         raise ElevationError(f"cannot clear helper result file: {exc}") from exc
-    cwd = str(Path(__file__).resolve().parent.parent)
-    helper_args = [
-        "-m", "hd2bluecoin._privileged", action,
-        "--state-file", str(state_file),
-        "--result-file", str(result_file),
-    ]
+    # Use a stable directory: the repository root in source runs, the exe
+    # folder for a frozen application.  Never the PyInstaller temp/resource
+    # directory.  All helper writes are absolute paths inside capture_home().
+    cwd = str(runtime.install_dir())
+    helper_args = build_helper_args(action, state_file=state_file, result_file=result_file)
     if is_admin():
         code = _run_direct([sys.executable, *helper_args], cwd)
     else:
         # _run_shell_execute_ex sets lpFile=sys.executable itself; pass only
-        # the module arguments here or Python would try to open python.exe as
-        # a script and exit 1 before writing a result.
+        # the helper arguments here.  In source runs they start with ``-m``;
+        # in frozen runs they start with HELPER_FLAG, so the exe re-enters the
+        # privileged helper instead of trying to open Python code as a script.
         code = _run_shell_execute_ex(helper_args, cwd)
     if not result_file.exists():
         raise ElevationError(f"privileged helper produced no result (exit {code})")
