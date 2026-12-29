@@ -1,0 +1,26 @@
+# Live credentials and private research output — never commit.
+private/
+runs/
+token*.txt
+session_token.txt
+*.token
+*.pem
+*.key
+*.pfx
+*.p12
+*.crt
+*.cer
+*.blob
+*.bin
+
+# Python / editors / OS
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.pytest_cache/
+.mypy_cache/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

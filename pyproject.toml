@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "hd2-bluecoin-case"
+version = "0.1.0"
+description = "Minimal GPLv3 ActivityV2 reward client, an application case for hd2-signature-lab"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "GPL-3.0-only" }
+authors = [{ name = "deepseekv41flash" }]
+keywords = ["helldivers2", "activity-v2", "research-case", "gplv3"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "License :: OSI Approved :: GNU General Public License v3 (GPLv3)",
+  "Programming Language :: Python :: 3",
+]
+dependencies = []
+
+[project.scripts]
+hd2-bluecoin = "hd2bluecoin.cli:main"
+
+[tool.setuptools]
+packages = ["hd2bluecoin"]

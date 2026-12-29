@@ -1,0 +1,383 @@
+"""One-pass ActivityV2 reward client for the legacy request-signing profile.
+
+This is the product-style application case built on the signing primitives
+from https://github.com/deepseekv41flash/hd2-signature-lab (MIT). It sends at
+most one request per configured activity in a single sequential pass.
+"""
+
+from __future__ import annotations
+
+import gzip
+import hashlib
+import json
+import re
+import secrets
+import ssl
+import time
+import urllib.error
+import urllib.request
+import uuid
+from pathlib import Path
+
+from .signing import KEYBLOCK_SIZE, SigningError, compute_signature, ct_now
+
+HOST = "api.live.prod.thehelldiversgame.com"
+ACTIVITY_PATH = "/api/Operation/Mission/ActivityV2"
+
+# Legacy profile historically used by the third-party blue-coin tool and
+# verified in the author's private test-account research.
+LEGACY_UA = "Stingray WIN64 : stingray:46805 437a3d445f9df7662b60086ac8ae3c65b5c95da6"
+LEGACY_KEY_ID = "t8w6"
+
+# The three built-in activity IDs that returned server-side rewards during
+# the 2026-12-13 test-account run. The client performs one pass over these.
+KNOWN_ACTIVITIES: tuple[int, ...] = (2140130854, 170839374, 1967761220)
+DEFAULT_DELAY_SECONDS = 0.75
+
+UUID_RE = re.compile(
+    r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+)
+
+
+class ClientError(ValueError):
+    """Invalid client input or configuration."""
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def _make_default_opener() -> urllib.request.OpenerDirector:
+    """Direct TLS with certificate verification and no proxy/redirect hooks."""
+    context = ssl.create_default_context()
+    return urllib.request.build_opener(
+        urllib.request.ProxyHandler({}),
+        urllib.request.HTTPSHandler(context=context),
+        _NoRedirect(),
+    )
+
+
+def token_sha8(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()[:8]
+
+
+def read_session_token(path: str | Path) -> str:
+    text = Path(path).read_text(encoding="utf-8-sig").strip()
+    if text.lower().startswith("session "):
+        text = text.split(None, 1)[1].strip()
+    if not UUID_RE.fullmatch(text):
+        raise ClientError(
+            "token file must contain the 36-character session UUID "
+            "(created by hd2-signature-lab's capture/extract_session_token.py)"
+        )
+    return text
+
+
+def _check_activity_id(activity_id: int) -> None:
+    if (
+        not isinstance(activity_id, int)
+        or isinstance(activity_id, bool)
+        or not (1 <= activity_id <= 0xFFFFFFFF)
+    ):
+        raise ClientError("activity_id must be an unsigned 32-bit non-zero integer")
+
+
+def _check_u32_value(value: int, name: str) -> None:
+    if not isinstance(value, int) or isinstance(value, bool) or not (1 <= value <= 0xFFFFFFFF):
+        raise ClientError(f"{name} must be an unsigned 32-bit non-zero integer")
+
+
+def _validate_headers(*, token: str, ua: str, key_id: str) -> None:
+    if not isinstance(token, str) or not UUID_RE.fullmatch(token):
+        raise ClientError("token must be a bare 36-character session UUID")
+    if not isinstance(ua, str) or not ua:
+        raise ClientError("UA must not be empty")
+    try:
+        ua.encode("latin-1")
+    except UnicodeEncodeError as exc:
+        raise ClientError("UA must be latin-1 header text") from exc
+    if "\r" in ua or "\n" in ua:
+        raise ClientError("UA must not contain newlines")
+    if not isinstance(key_id, str) or not key_id.isascii() or not key_id:
+        raise ClientError("key_id must be non-empty ASCII")
+    if "\r" in key_id or "\n" in key_id:
+        raise ClientError("key_id must not contain newlines")
+
+
+def validate_run_inputs(
+    *,
+    token: str,
+    ua: str,
+    key_id: str,
+    keyblock: bytes,
+    activities: tuple[int, ...] | list[int],
+    timeout: float,
+    delay: float,
+) -> None:
+    _validate_headers(token=token, ua=ua, key_id=key_id)
+    if not isinstance(keyblock, (bytes, bytearray)) or len(keyblock) != KEYBLOCK_SIZE:
+        raise ClientError("keyblock must be exactly 512 bytes")
+    if not activities:
+        raise ClientError("at least one activity ID is required")
+    for activity_id in activities:
+        _check_activity_id(activity_id)
+    if not isinstance(timeout, (int, float)) or isinstance(timeout, bool) or not (0 < float(timeout) <= 120.0):
+        raise ClientError("timeout must be greater than 0 and at most 120 seconds")
+    if not isinstance(delay, (int, float)) or isinstance(delay, bool) or not (0 <= float(delay) <= 30.0):
+        raise ClientError("delay must be between 0 and 30 seconds")
+
+
+def build_activity_payload(
+    activity_id: int,
+    *,
+    unique_id: int | None = None,
+    object_id: int | None = None,
+    mission_id: str | None = None,
+) -> dict:
+    """Build the compact ActivityV2 body shape used by the legacy client."""
+    _check_activity_id(activity_id)
+    if unique_id is None:
+        unique_id = secrets.randbelow(0xFFFFFFFF) + 1
+    if object_id is None:
+        object_id = secrets.randbelow(0xFFFFFFFF) + 1
+    _check_u32_value(unique_id, "unique_id")
+    _check_u32_value(object_id, "object_id")
+    if mission_id is None:
+        mission_id = str(uuid.uuid4())
+    if not isinstance(mission_id, str) or not mission_id:
+        raise ClientError("mission_id must be a non-empty string")
+    return {
+        "uniqueId": unique_id,
+        "activityId32": activity_id,
+        "missionId": mission_id,
+        "objectId": object_id,
+        "gmiStr": "",
+        "participants": [],
+    }
+
+
+def encode_activity_payload(payload: dict) -> bytes:
+    return json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+
+
+def build_activity_request(
+    *,
+    token: str,
+    ua: str,
+    key_id: str,
+    keyblock: bytes,
+    activity_id: int,
+    ct: int | None = None,
+    unique_id: int | None = None,
+    object_id: int | None = None,
+    mission_id: str | None = None,
+) -> tuple[urllib.request.Request, dict, bytes, int, str]:
+    payload = build_activity_payload(
+        activity_id, unique_id=unique_id, object_id=object_id, mission_id=mission_id
+    )
+    body = encode_activity_payload(payload)
+    if ct is None:
+        ct = ct_now()
+    sig = compute_signature(
+        body=body, ct=ct, user_agent=ua, key_id=key_id, keyblock=keyblock
+    )
+    headers = {
+        "User-Agent": ua,
+        "Accept-Encoding": "gzip",
+        "Authorization": "session " + token,
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+        "ct": str(ct),
+        "X-Signature": sig,
+        "Key_ID": key_id,
+        "Accept-Language": "en-US",
+    }
+    req = urllib.request.Request(
+        "https://" + HOST + ACTIVITY_PATH, data=body, method="POST", headers=headers
+    )
+    return req, payload, body, ct, sig
+
+
+def _extract_rewards(doc: object) -> list[dict[str, int]]:
+    """Keep only numeric mixId/amount pairs; never retain platformAccountId."""
+    if not isinstance(doc, dict) or not isinstance(doc.get("rewards"), list):
+        return []
+    out: list[dict[str, int]] = []
+    for group in doc["rewards"]:
+        if not isinstance(group, dict) or not isinstance(group.get("rewards"), list):
+            continue
+        for item in group["rewards"]:
+            if not isinstance(item, dict):
+                continue
+            mix_id, amount = item.get("mixId"), item.get("amount")
+            if (
+                isinstance(mix_id, int) and not isinstance(mix_id, bool)
+                and isinstance(amount, int) and not isinstance(amount, bool)
+            ):
+                out.append({"mixId": mix_id, "amount": amount})
+    return out
+
+
+def _safe_error_fields(body: bytes, *, redact: str = "") -> dict:
+    if not body or len(body) > 4096:
+        return {}
+    try:
+        doc = json.loads(body.decode("utf-8"))
+    except Exception:
+        return {}
+    if not isinstance(doc, dict):
+        return {}
+    out: dict = {}
+    for key in ("errorCode", "message", "error"):
+        value = doc.get(key)
+        if not isinstance(value, (str, int, float)) or isinstance(value, bool):
+            continue
+        if isinstance(value, str):
+            if redact:
+                value = value.replace(redact, "<redacted>")
+            value = value[:200]
+        out[key] = value
+    return out
+
+
+def _decode_body(raw: bytes) -> bytes:
+    if raw[:2] == b"\x1f\x8b":
+        try:
+            return gzip.decompress(raw)
+        except Exception:
+            return raw
+    return raw
+
+
+def send_activity(
+    *,
+    token: str,
+    ua: str,
+    key_id: str,
+    keyblock: bytes,
+    activity_id: int,
+    timeout: float = 20.0,
+    opener=None,
+    ct: int | None = None,
+    unique_id: int | None = None,
+    object_id: int | None = None,
+    mission_id: str | None = None,
+) -> dict:
+    """Send exactly one signed ActivityV2 POST; never retries."""
+    validate_run_inputs(
+        token=token, ua=ua, key_id=key_id, keyblock=keyblock,
+        activities=(activity_id,), timeout=timeout, delay=0,
+    )
+    req, payload, body, ct_value, sig = build_activity_request(
+        token=token, ua=ua, key_id=key_id, keyblock=keyblock,
+        activity_id=activity_id, ct=ct, unique_id=unique_id,
+        object_id=object_id, mission_id=mission_id,
+    )
+    if opener is None:
+        opener = _make_default_opener()
+    started = time.monotonic()
+    status: int | None = None
+    response_headers: dict[str, str] = {}
+    raw_bytes = b""
+    network_error: str | None = None
+    try:
+        with opener.open(req, timeout=timeout) as resp:
+            status = int(getattr(resp, "status", 0) or 0)
+            response_headers = dict(resp.headers.items()) if resp.headers is not None else {}
+            raw_bytes = resp.read()
+    except urllib.error.HTTPError as exc:
+        status = int(exc.code)
+        response_headers = dict(exc.headers.items()) if exc.headers is not None else {}
+        try:
+            raw_bytes = exc.read()
+        except Exception:
+            raw_bytes = b""
+    except Exception as exc:  # network/TLS failure; no retry
+        network_error = f"{type(exc).__name__}: {exc}"
+    if network_error:
+        network_error = network_error.replace(token, "<redacted>")[:500]
+
+    decoded = _decode_body(raw_bytes)
+    hash_status = ""
+    for key, value in response_headers.items():
+        if key.lower() == "hashstatus":
+            hash_status = str(value)[:80]
+            break
+    accepted = status == 200 and hash_status == "SignatureValid"
+    rewards: list[dict[str, int]] = []
+    if accepted:
+        try:
+            doc = json.loads(decoded.decode("utf-8"))
+        except Exception:
+            doc = None
+        rewards = _extract_rewards(doc)
+    result: dict = {
+        "activity_id": activity_id,
+        "status": status,
+        "hash_status": hash_status or None,
+        "accepted": accepted,
+        "rewarded": accepted and bool(rewards),
+        "rewards": rewards,
+        "ct": ct_value,
+        "x_signature": sig,
+        "request_payload": payload,
+        "request_body_sha256": hashlib.sha256(body).hexdigest(),
+        "response_bytes": len(decoded),
+        "response_sha256": hashlib.sha256(decoded).hexdigest() if decoded else None,
+        "elapsed_seconds": round(time.monotonic() - started, 3),
+        "network_error": network_error,
+    }
+    if status is not None and status != 200:
+        result["error_fields"] = _safe_error_fields(decoded, redact=token)
+    return result
+
+
+def redeem(
+    *,
+    token: str,
+    keyblock: bytes,
+    ua: str = LEGACY_UA,
+    key_id: str = LEGACY_KEY_ID,
+    activities: tuple[int, ...] | list[int] = KNOWN_ACTIVITIES,
+    timeout: float = 20.0,
+    delay: float = DEFAULT_DELAY_SECONDS,
+    opener=None,
+    sleep=time.sleep,
+) -> dict:
+    """Perform one sequential pass; stop at the first non-rewarded activity."""
+    activities = tuple(activities)
+    validate_run_inputs(
+        token=token, ua=ua, key_id=key_id, keyblock=keyblock,
+        activities=activities, timeout=timeout, delay=delay,
+    )
+    if opener is None:
+        opener = _make_default_opener()
+    results: list[dict] = []
+    stopped_reason: str | None = None
+    for index, activity_id in enumerate(activities):
+        result = send_activity(
+            token=token, ua=ua, key_id=key_id, keyblock=keyblock,
+            activity_id=activity_id, timeout=timeout, opener=opener,
+        )
+        results.append(result)
+        if not result["rewarded"]:
+            stopped_reason = "not_accepted" if not result["accepted"] else "no_rewards"
+            break
+        if index < len(activities) - 1 and delay:
+            sleep(delay)
+    ok = len(results) == len(activities) and all(item["rewarded"] for item in results)
+    return {
+        "ok": ok,
+        "host": HOST,
+        "path": ACTIVITY_PATH,
+        "method": "POST",
+        "token_masked": f"<session UUID, 36 chars, sha8={token_sha8(token)}>",
+        "key_id": key_id,
+        "ua_sha256": hashlib.sha256(ua.encode("latin-1")).hexdigest(),
+        "keyblock_bytes": len(keyblock),
+        "activity_total": len(activities),
+        "requests_sent": len(results),
+        "activities": results,
+        "stopped_reason": stopped_reason,
+    }
