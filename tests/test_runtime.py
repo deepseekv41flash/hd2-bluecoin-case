@@ -32,8 +32,8 @@ class RuntimePathTests(unittest.TestCase):
             with mock.patch.object(runtime, "is_frozen", return_value=True), \
                  mock.patch.object(runtime.sys, "executable", str(exe)), \
                  mock.patch.object(runtime.sys, "_MEIPASS", str(internal), create=True):
-                self.assertEqual(runtime.install_dir(), app)
-                self.assertEqual(runtime.resource_root(), internal)
+                self.assertEqual(runtime.install_dir(), app.resolve())
+                self.assertEqual(runtime.resource_root(), internal.resolve())
                 self.assertTrue(runtime.is_protected_path(app / "captured.txt"))
                 self.assertTrue(runtime.is_protected_path(internal / "captured.txt"))
                 self.assertFalse(runtime.is_protected_path(root / "captured.txt"))
