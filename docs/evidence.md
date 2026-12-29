@@ -137,7 +137,7 @@
   - GUI 流程（Tk withdrawn + mock 后端）：同一次抓取后设置 2 轮/1.5 秒，确认框显示 2 轮，后端仅收到一次 `redeem_passes` 调用且使用同一 `token`；429 后结果表显示 6 行（含 2 条未发送占位），状态标题含 429；完成后重置为默认 1 轮/25 秒；无效轮数在联网前被拦截；停止按钮设置取消事件。
 - 编译与完整 unittest 通过；`tests/test_gui_flow.py` 的 `_dispose_root` 线程等待/`gc.collect()` 保护保持不变。
 
-### 7.2 Error 56：优雅排空 + 60 秒宽限 + TLS close_notify（源码/冻结实机 + CUA 截图）
+### 7.2 Error 56：优雅排空 + 180 秒宽限 + TLS close_notify（源码/冻结实机 + CUA 截图）
 
 同一测试日的抓包实验按时间顺序：
 
@@ -146,11 +146,13 @@
 | A. 仅 listener 先关 + 排空在途隧道，到期仍硬切（10s） | `drained=False waited=10.003s force_closed=2`；hosts/CA 清理已验证 | 启动阶段 `ERROR ... Error: 7 ... Status: -1 / communicate with our server`，底部 Retrying In 10 |
 | B. 加入 TLS `close_notify` 收尾，仍为 10s 宽限（源码） | `drained=False waited=11.379s graceful_closed=2 force_closed=0`；`cleanup complete`，退出码 0 | 游戏启动进入飞船主界面，截图无 Error 弹窗（此次为成功样本） |
 | C. 同 10s + `close_notify` 的冻结 CLI（`0.3.0-rc.1` 中间构建 `df20423`，ZIP SHA-256 `1375c563…8977c`） | `drained=False waited=11.713s graceful_closed=2 force_closed=0`；hosts/CA/端口/capture state 干净 | 过场期间未见错，但过场结束、进入账号/服务器初始化时仍出现 `Error: 7 / communicate with our server`（与早先 Error 56 同类） |
-| D. 仅把内部 `drain_seconds` 调到 60（源码；即最终默认） | `elapsed_seconds=90.018, waited=61.077s, drained=False, graceful_closed=2, force_closed=0`；hosts_clean/cert_removed true、drain_complete true | 抓包返回时游戏已在飞船主界面；继续等 20 秒再截图仍在飞船、无 Error 弹窗 |
+| D. `drain_seconds=60`（源码；曾暂定为默认） | `elapsed_seconds=90.018, waited=61.077s, drained=False, graceful_closed=2, force_closed=0`；hosts_clean/cert_removed true、drain_complete true | 该次抓包返回时游戏已在飞船主界面；再等 20 秒仍稳定、无 Error 弹窗（成功样本） |
+| E. 60 秒为默认的冻结构建（`0.3.0-rc.1`，commit `6958766`，ZIP SHA-256 `58d255e7…5d98e63`） | `waited=61.413s graceful_closed=2 force_closed=0`；`cleanup complete`，hosts/CA/端口/capture state 干净 | 抓包结束时仍在过场（截图“Become a HERO.”）；继续等待后过场结束仍出现 `Error: 7 / communicate with our server`。**60 秒也不可靠。** |
+| F. `drain_seconds=180`（源码；最终默认） | `elapsed_seconds=212.992, waited=181.105s, drained=False, graceful_closed=1, force_closed=0`；hosts_clean/cert_removed true、drain_complete true | 抓包返回时游戏已在飞船菜单（暂停菜单画面），再等 20 秒截图仍稳定在飞船、无 Error 弹窗 |
 
-- 四次实验均为 `capture --launch-game --timeout 180` 自动拉起游戏、抓到 token 并恢复 hosts/CA；独立只读检查 `inspect_system_status()` 为 `ready`、443/8080/18080/28080/38080/48080 无监听、capture state 不存在。
-- **结论（已修正早先仅凭一次成功得出的判断）**：只排空到期硬切会复现 Error 7；10 秒 + `close_notify` 也不能保证消除——源码一次成功但冻结 CLI 一次在过场后失败。60 秒宽限让游戏整个启动/登录过程继续使用原隧道，之后进入飞船且稳定；因此最终默认宽限从 10 秒改为 **60 秒**。如启动/登录更慢，60 秒可能仍不足；通用传输错误也不能全部归因于本工具，不能承诺永不返回 Error 56。
-- 已发送的 `close_notify` 从单元夹具看是干净的 TLS EOF，但游戏可能仍在启动流程中依赖这些连接；更长宽限是本次实测有效、但非协议级根治的缓解。后续如再改宽限/连接生命周期，必须重新做冻结版 live + CUA，不要只凭 `graceful_closed=0 force_closed` 指标宣称无错。
+- 六次实验均为 `capture --launch-game --timeout 180` 自动拉起游戏、抓到 token 并恢复 hosts/CA；独立只读检查 `inspect_system_status()` 为 `ready`、443/8080/18080/28080/38080/48080 无监听、capture state 不存在。
+- **结论（经过多次否定，最终定为 180 秒）**：只排空到期硬切会复现 Error 7；10 秒 + `close_notify` 也不能保证消除——源码一次成功但冻结 CLI 过场后失败；60 秒同样出现源码一次成功、冻结 CLI 过场后失败。**只有 180 秒在源码 live 中让整个启动/登录在旧隧道仍打开时完成**：抓包返回时已进入飞船菜单，并稳定保持 20 秒以上。因此最终默认宽限为 **180 秒**（校验上限 300 秒）。如启动/登录更慢，180 秒可能仍不足；通用传输错误也不能全部归因于本工具，不能承诺永不返回 Error 56。最终冻结包以 180 秒复验的结果见 §7.5。
+- 已发送的 `close_notify` 从单元夹具看是干净的 TLS EOF，但游戏在启动流程中仍依赖这些连接；足够长的宽限（本次 180 秒）是实测有效、但非协议级根治的缓解。后续如再改宽限/连接生命周期，必须重新做冻结版 live + CUA，不要只凭 `graceful_closed=0 force_closed` 指标宣称无错。中途曾两次过早宣称 10 秒或 60 秒已修复，均被后续 live 否定，公开记录保留该修正轨迹。
 - 实现不变量保持：仍先由助手验证并恢复 hosts、移除临时 CA；然后停 relay 监听，排空既有隧道，`close_notify`，最后才强制回收仍存活的连接。未放宽主机/SNI/证书校验或 TLS 转发内容。
 - CUA 截图、原始抓包日志仅保存在仓外私有目录；仓外原件不作为可复现协议的替代。
 

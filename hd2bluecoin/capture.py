@@ -38,10 +38,11 @@ from .proxy import CRLServer, CaptureProxyError, CaptureProxyServer
 
 # After hosts and CA trust are restored, existing game connections remain on
 # the local relay until the peer closes them or this bounded window ends.
-# 60s covers the game's launch/login bootstrap: with only 10s, a 2026-12-30
-# frozen-CLI live run still hit Error 7 after the intro; 60s reached the ship
-# UI without an error and stayed connected.
-DEFAULT_DRAIN_SECONDS = 60.0
+# 180s covers the game's launch/login bootstrap.  Live on 2026-12-30: 10s
+# failed in a frozen build; 60s succeeded once in source but still hit Error 7
+# in the final frozen capture (the intro was still playing when the tunnel
+# closed).  The long window lets login finish on the existing tunnels.
+DEFAULT_DRAIN_SECONDS = 180.0
 
 
 class CaptureError(RuntimeError):
@@ -404,10 +405,10 @@ def _capture_session_impl(
         )
     if (
         not isinstance(drain_seconds, (int, float)) or isinstance(drain_seconds, bool)
-        or not (0 <= float(drain_seconds) <= 60)
+        or not (0 <= float(drain_seconds) <= 300)
     ):
         raise CaptureError(
-            "relay drain grace must be between 0 and 60 seconds", code="invalid_drain_grace",
+            "relay drain grace must be between 0 and 300 seconds", code="invalid_drain_grace",
             phase="prepare", cleanup_complete=True,
         )
     if cancelled():

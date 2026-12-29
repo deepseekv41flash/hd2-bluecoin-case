@@ -16,8 +16,8 @@
 
 ### 本版已完成
 
-- **Error 56 缓解（默认宽限 60 秒）**：`hd2bluecoin/proxy.py` 的 `CaptureProxyServer.stop(grace=...)` 先关 listener、让已接受隧道在宽限期继续双向转发；到期后让 relay 线程退出，再对 client/upstream 发 TLS `close_notify`（`_graceful_tls_shutdown`，有界等待），最后才硬关残留 sockets。`capture.py` 用 `DEFAULT_DRAIN_SECONDS=60`，记录 `drain_complete/drain_seconds/drain_force_closed/drain_graceful_closed` 并从日志输出；`CaptureResult`/`complete` 事件已带这些聚合字段。清理顺序仍是 **hosts 验证干净 → 移除 CA → 排空/停止中继**。
-- **实机对照（关键）**：只排空 10 秒到期硬切 → `waited=10.003s force_closed=2`，CUA 看到启动阶段 `Error: 7`；10 秒 + close_notify 源码一次成功（`waited=11.379s graceful_closed=2 force_closed=0`，到飞船 UI），但 **10 秒 + close_notify 的冻结 CLI 实机在过场后仍出现 Error 7**（`waited=11.713s graceful_closed=2 force_closed=0`，清理干净）。随后内部参数 `drain_seconds=60` 源码实机：`waited=61.077s graceful_closed=2 force_closed=0`，游戏进入飞船且结束后再等 20 秒仍稳定、无错误。**结论：10 秒不足，默认改 60 秒**；这解释了为何一度误判 close_notify 已完全修复。最终冻结包需按 60 秒配置复验。细节见 evidence §7.2。
+- **Error 56 缓解（最终默认宽限 180 秒）**：`hd2bluecoin/proxy.py` 的 `CaptureProxyServer.stop(grace=...)` 先关 listener、让已接受隧道在宽限期继续双向转发；到期后让 relay 线程退出，再对 client/upstream 发 TLS `close_notify`（`_graceful_tls_shutdown`，有界等待），最后才硬关残留 sockets。`capture.py` 用 `DEFAULT_DRAIN_SECONDS=180`（校验上限 300 秒），记录 `drain_complete/drain_seconds/drain_force_closed/drain_graceful_closed` 并从日志输出；`CaptureResult`/`complete` 事件已带这些聚合字段。清理顺序仍是 **hosts 验证干净 → 移除 CA → 排空/停止中继**。
+- **实机对照（关键，完整表见 evidence §7.2）**：10 秒排空到期硬切 → `waited=10.003s force_closed=2`，启动阶段 Error 7；10 秒 + close_notify → 源码一次成功，但冻结 CLI 过场后仍 Error 7；60 秒 + close_notify → 源码一次成功（到飞船），但最终 60 秒冻结构建（commit `6958766`）过场后仍 Error 7。**180 秒 + close_notify 源码实测**：`elapsed=212.992s, waited=181.105s, graceful_closed=1, force_closed=0`，返回时游戏已在飞船菜单，结束后 20 秒仍稳定。最终默认改为 **180 秒**；如启动更慢可能仍不足。
 - **同一抓包重复发包**：`client.redeem_passes()`；`MAX_PASSES=20`、`DEFAULT_PASS_INTERVAL_SECONDS=25`。CLI `redeem --passes N [--pass-interval S]`（默认 1 轮/25s）；GUI 预演页 Spinbox 供 1–20 轮与 0–300s 冷却，确认框显示总请求数/冷却合计/低冷却风险；多轮发送中可“停止后续轮次”，关窗也会请求停止；当前一轮完成即止。每轮 3 活动顺序执行、每条重新随机并签名、同一 token 复用；首个非 200/非 SignatureValid/空 rewards/网络错/HTTP 429 立刻停止全部后续轮次，无自动重试、无并发。
 - **报告/GUI 模型**：`redeem_passes` 报告新增 `passes_requested, passes_completed, pass_interval_seconds, rate_limited, cancelled` 与逐项 `pass_index`；`send_activity` 记录截断的 `retry_after`。`gui_model.parse_send_plan()` 校验输入；429 有专门提示与摘要；`sanitize_report`/诊断白名单覆盖新聚合字段但仍丢弃签名/请求字段/token。
 - **限流实测（自有测试号，顺序请求）**：两个独立周期均为连续 **9 条成功**后下一条 HTTP 429；429 空 body、无 Retry-After，仍带 `HashStatus: SignatureValid`，但因状态非 200 判 `accepted=false`。空闲约 **69–75 秒**后单请求恢复 200。默认冷却改为 25 秒并加低于默认的风险提示；429 当前运行立即停、不重试。精确窗口/并发行为未测。详见 evidence §7.4。
@@ -27,7 +27,7 @@
 
 ### 维护要点
 
-- 不要退回 `stop` 到期直接 `shutdown(SHUT_RDWR)`；游戏会把硬断 TLS 显示成 Error 56/7。宽限期结束前的 `_stop` 触发只让 relay 循环退出，真正发 `close_notify` 在 `_handle_client`/`_graceful_tls_shutdown`。**宽限期不要改回 10 秒**：实测 10 秒仍会让游戏在过场结束/登录阶段报 Error 7；60 秒是本次实测成功值，如启动变慢需重新评估。
+- 不要退回 `stop` 到期直接 `shutdown(SHUT_RDWR)`；游戏会把硬断 TLS 显示成 Error 56/7。宽限期结束前的 `_stop` 触发只让 relay 循环退出，真正发 `close_notify` 在 `_handle_client`/`_graceful_tls_shutdown`。**宽限期不要改回 10/60 秒**：二者均在实机过场后报 Error 7；180 秒是本次源码实测成功值，如启动变慢需重新评估。
 - 不要为修 relay 丢响应把 `BlockingIOError`/`SSLWant*` 从 recv 的暂时唤醒列表删除；同时保留现有 `scan` 只在 `client_to_upstream` 明文侧进行、不落正文。
 - 发包默认值由实测决定：默认 1 轮；多轮默认 25 秒冷却。CLI 允许显式 0 冷却（为探测/高级用户）但会打印 429 风险；GUI 低于 25 秒在确认框警告。服务端若调整限流，需重测后再改默认，不能承诺永久。
 - 研究仓仍无 429 阈值证据；`THIRDPARTY...md` 第 196 行只提到 `rewards:[]` 是第三方识别限流的方式。本轮数据仅写在本仓 evidence §7。

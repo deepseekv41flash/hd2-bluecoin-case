@@ -229,7 +229,7 @@ class CaptureFlowTests(unittest.TestCase):
         self.assertEqual(self.proxies, [])
 
     def test_invalid_drain_grace_has_structured_code_before_any_change(self) -> None:
-        for bad in (-1, 61, True, "10"):
+        for bad in (-1, 301, True, "10"):
             with self.subTest(bad=bad):
                 with self.assertRaises(capture.CaptureError) as ctx:
                     self._capture(drain_seconds=bad)
