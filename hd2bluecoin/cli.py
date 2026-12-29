@@ -9,6 +9,8 @@ import sys
 from pathlib import Path
 
 from . import __version__
+from .capture import CaptureError, capture_token, cleanup_stale_capture, write_token_file
+from .certs import CertificateError
 from .client import (
     DEFAULT_DELAY_SECONDS,
     HOST,
@@ -21,6 +23,8 @@ from .client import (
     token_sha8,
     validate_run_inputs,
 )
+from .elevation import ElevationError
+from .paths import default_token_file
 from .keyblock import (
     KeyblockError,
     extract_legacy_keyblock,
@@ -56,6 +60,25 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--delay", type=float, default=DEFAULT_DELAY_SECONDS, help="pause between rewarded requests (default 0.75s)")
     p.add_argument("--confirm-send", action="store_true", help="actually send up to three POST requests")
     p.add_argument("--json", action="store_true", help="print machine-readable sanitized JSON")
+
+    cap = sub.add_parser(
+        "capture",
+        help="built-in local TLS capture: obtain the current session token from your own game traffic",
+        description=(
+            "Starts an ephemeral local CA/CRL and TLS relay, asks UAC to map the API host locally "
+            "for this run, waits for a Stingray Authorization session UUID, then restores hosts "
+            "and removes the CA before returning. No research repository or external toolkit is required."
+        ),
+    )
+    cap.add_argument(
+        "--out", default=str(default_token_file()),
+        help="private output file for the captured 36-char session UUID (default outside repos under LOCALAPPDATA)",
+    )
+    cap.add_argument("--timeout", type=float, default=180.0, help="seconds to wait for game traffic (5..1800)")
+    cap.add_argument("--launch-game", action="store_true", help="also request Steam to launch Helldivers 2")
+    cap.add_argument("--listen-ip", help="explicit non-loopback local IPv4 to bind (default: route address)")
+    cap.add_argument("--crl-port", type=int, help="explicit loopback CRL port (default: auto from 8080/18080/...)")
+    sub.add_parser("cleanup", help="restore hosts/local CA from an interrupted capture")
     return ap
 
 
@@ -124,8 +147,7 @@ def _print_report(report: dict) -> None:
     print(f"result     : ok={report['ok']}")
 
 
-def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+def _cmd_redeem(args) -> int:
     try:
         token = read_session_token(args.token_file)
         keyblock = _resolve_keyblock(args)
@@ -180,6 +202,63 @@ def main(argv: list[str] | None = None) -> int:
             print(f"sanitized report: {out_fp}")
         print("One pass finished; this program will not retry or continue.")
     return 0 if report["ok"] else 1
+
+
+def _path_inside(child: Path, parent: Path) -> bool:
+    try:
+        child.resolve().relative_to(parent.resolve())
+        return True
+    except ValueError:
+        return False
+
+
+def _cmd_capture(args) -> int:
+    out = Path(args.out).expanduser()
+    package_root = Path(__file__).resolve().parent.parent
+    if _path_inside(out, package_root):
+        print("error: --out for the captured token must be outside the repository/package tree", file=sys.stderr)
+        return 2
+    try:
+        token = capture_token(
+            timeout=args.timeout, launch_game=args.launch_game,
+            listen_ip=args.listen_ip, crl_port=args.crl_port,
+        )
+        saved = write_token_file(out, token)
+    except (CaptureError, ElevationError, OSError, CertificateError, KeyblockError) as exc:
+        print(f"capture failed: {exc}", file=sys.stderr)
+        return 1
+    print(
+        f"[capture] session token saved (not displayed): {saved}  "
+        f"sha8={token_sha8(token)}, length=36"
+    )
+    print(
+        "[capture] Note: the relay closed connections the running game was holding. "
+        "hosts and CA trust are already restored; if the game shows a transient network error "
+        "(e.g. Error 56), click Retry/wait a moment; such errors can also be occasional upstream faults."
+    )
+    print("[capture] Next (optional, real reward requests):")
+    print(f'  python -m hd2bluecoin redeem --token-file "{saved}" --confirm-send')
+    return 0
+
+
+def _cmd_cleanup(_args) -> int:
+    try:
+        cleanup_stale_capture()
+        return 0
+    except (CaptureError, ElevationError, OSError, CertificateError) as exc:
+        print(f"cleanup failed: {exc}", file=sys.stderr)
+        return 1
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    if args.command == "capture":
+        return _cmd_capture(args)
+    if args.command == "cleanup":
+        return _cmd_cleanup(args)
+    if args.command == "redeem":
+        return _cmd_redeem(args)
+    raise AssertionError(f"unhandled command: {args.command}")
 
 
 if __name__ == "__main__":

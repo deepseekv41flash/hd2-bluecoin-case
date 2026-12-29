@@ -202,6 +202,50 @@ class CliTests(unittest.TestCase):
         self.assertIn("warning: run completed but sanitized report could not be written", err)
         self.assertIn("result     : ok=True", out)
 
+    def test_capture_command_saves_private_token_and_never_displays_it(self) -> None:
+        out_file = self.tmp / "captured" / "session_token.txt"
+        with mock.patch.object(cli, "capture_token", return_value=TOKEN) as fake:
+            rc, out, err = self.run_cli([
+                "capture", "--out", str(out_file), "--timeout", "30",
+                "--launch-game", "--listen-ip", "10.1.2.3", "--crl-port", "18080",
+            ])
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(err, "")
+        fake.assert_called_once_with(timeout=30.0, launch_game=True, listen_ip="10.1.2.3", crl_port=18080)
+        self.assertEqual(out_file.read_text(encoding="ascii"), TOKEN + "\n")
+        self.assertNotIn(TOKEN, out)
+        self.assertIn("sha8=" + hashlib.sha256(TOKEN.encode()).hexdigest()[:8], out)
+        self.assertIn("session token saved (not displayed)", out)
+        self.assertIn("redeem --token-file", out)
+
+    def test_capture_failure_exits_one_and_writes_no_token(self) -> None:
+        out_file = self.tmp / "should-not-exist.txt"
+        with mock.patch.object(cli, "capture_token", side_effect=cli.CaptureError("synthetic capture failure")):
+            rc, out, err = self.run_cli(["capture", "--out", str(out_file)])
+        self.assertEqual(rc, 1)
+        self.assertIn("capture failed: synthetic capture failure", err)
+        self.assertNotIn(TOKEN, out + err)
+        self.assertFalse(out_file.exists())
+
+    def test_capture_refuses_output_inside_package_tree(self) -> None:
+        repo = Path(cli.__file__).resolve().parent.parent
+        bad_out = repo / ("private-capture-test-" + uuid.uuid4().hex + ".txt")
+        with mock.patch.object(cli, "capture_token", side_effect=AssertionError("must not capture")):
+            rc, out, err = self.run_cli(["capture", "--out", str(bad_out)])
+        self.assertEqual(rc, 2)
+        self.assertIn("must be outside the repository/package tree", err)
+        self.assertFalse(bad_out.exists())
+
+    def test_cleanup_command_success_and_failure(self) -> None:
+        with mock.patch.object(cli, "cleanup_stale_capture", return_value={"cleaned": True}) as fake:
+            rc, out, err = self.run_cli(["cleanup"])
+        self.assertEqual(rc, 0, err)
+        fake.assert_called_once()
+        with mock.patch.object(cli, "cleanup_stale_capture", side_effect=cli.CaptureError("hosts still mapped")):
+            rc, out, err = self.run_cli(["cleanup"])
+        self.assertEqual(rc, 1)
+        self.assertIn("cleanup failed: hosts still mapped", err)
+
 
 if __name__ == "__main__":
     unittest.main()

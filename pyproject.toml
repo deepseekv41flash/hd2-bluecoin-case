@@ -16,7 +16,7 @@ classifiers = [
   "License :: OSI Approved :: GNU General Public License v3 (GPLv3)",
   "Programming Language :: Python :: 3",
 ]
-dependencies = []
+dependencies = ["cryptography>=42"]
 
 [project.scripts]
 hd2-bluecoin = "hd2bluecoin.cli:main"

@@ -19,9 +19,10 @@ import urllib.request
 import uuid
 from pathlib import Path
 
+from .constants import API_HOST
 from .signing import KEYBLOCK_SIZE, SigningError, compute_signature, ct_now
 
-HOST = "api.live.prod.thehelldiversgame.com"
+HOST = API_HOST
 ACTIVITY_PATH = "/api/Operation/Mission/ActivityV2"
 
 # Legacy profile historically used by the third-party blue-coin tool and
