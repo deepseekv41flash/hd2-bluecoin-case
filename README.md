@@ -29,6 +29,8 @@
 - 没有无限循环、重试、并发、批量参数、任意活动 ID 参数、GUI 或持久化 token。每次 `redeem` 最多 3 条；重复执行须由用户再次显式调用。
 - `capture` 是 Windows 专用（UAC、Schannel、Windows 证书存储、hosts）；`redeem` 与离线测试也是 Windows 目标环境，其他系统未验证。
 
+> **继续开发与维护**：当前交付是已验证的 `0.1.0` CLI 内核。模块地图、抓包清理不变量、实测边界、打包/GUI 路线与维护 runbook 见 [docs/HANDOFF.md](docs/HANDOFF.md)。
+
 ## 快速开始
 
 要求：Windows 10/11 x64、Python 3.11+、`cryptography>=42`（安装本包时自动拉取）、自有测试账号。抓包可能占本机路由地址的 443 端口与一个本地 CRL 端口；确保它们空闲，且没有其他代理/加速器同时劫持 hosts。抓包由普通用户运行，会在需要系统修改时弹出一次 UAC 确认。
