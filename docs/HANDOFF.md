@@ -4,7 +4,7 @@
 >
 > **仓库**：<https://github.com/deepseekv41flash/hd2-bluecoin-case>，默认分支 `main`，PUBLIC，`GPL-3.0-only`
 >
-> **功能基线提交**：`<待本次 rc.1 功能提交后回填>`（`feat: promote to 0.2.0-rc.1 after live validation`）；本交接档在该提交之后补记实机与构建出处
+> **功能基线提交**：`fb54720b100205a5702f3a04366d382d1b8b3fd0`（`feat: promote to 0.2.0-rc.1 after live validation`）；本交接档在该提交之后补记实机与构建出处
 >
 > **版本与形态**：`0.2.0-rc.1`，Python 3.11+ / Windows CLI + Tkinter/ttk 单窗口 GUI + PyInstaller onedir 便携包（本地构建）。**2026-12-30 已在自有测试号上完成冻结 CLI 与冻结 GUI 的受控实机；尚未代码签名、尚未发布 GitHub Release、尚无自动更新**
 
@@ -184,7 +184,7 @@ python -m hd2bluecoin cleanup
 6. **时间敏感。** 游戏先启动再抓包通常要等连接过期；server rewards 会变（0.1.0 见过 ×1/×2/×3，2026-12-30 两次均为 ×2）；活动可能下线；API/build 会变。产品易用性与维护提示都不能承诺收益或永久可用。
 7. **`--out` 报告“脱敏”仅指凭据/正文层面。** 其中 `X-Signature`、请求字段、`ct` 是现场数据，按私有日志保管，不公开提交/贴出。本次私有报告只在仓外，未入库；token 文件已删。GUI 不写报告文件（诊断 JSON 是另一套白名单）。
 8. **CLI token 文件默认保留；GUI 仅内存。** CLI 成功后不会自动删 token 文件；live 验证后人工删。GUI 的 token/keyblock/report 在 `_reset_to_start`/`_destroy_window` 清空（live `token_cleared=True`）。
-9. **便携构建依赖本机环境。** `tools/build_portable.py` 用当前 Python/PyInstaller/cryptography 与已安装许可文本生成 notice；不是可复现锁版本的 hermetic 构建。`build/` 与 `dist/` 被 `.gitignore` 忽略，构建产物不入库。最终 rc.1 ZIP 的 SHA-256 与 BUILD_INFO commit 待文档收尾后记录。
+9. **便携构建依赖本机环境。** `tools/build_portable.py` 用当前 Python/PyInstaller/cryptography 与已安装许可文本生成 notice；不是可复现锁版本的 hermetic 构建。`build/` 与 `dist/` 被 `.gitignore` 忽略，构建产物不入库。最终本地 rc.1 构建基于提交 `fb54720b100205a5702f3a04366d382d1b8b3fd0`、工作树干净时完成：ZIP 16.7 MiB / 980 个条目，SHA-256 `f527d24cdef35ccec3ba0d5e23be9a2cae3606c8f7efa0dec5e33dfa9b0320ca`（`dist/SHA256SUMS.txt` 同值；随后只再提交文档，`dist/` 不入库）。未签名。
 10. **GUI 尺寸/DPI。** 默认 960×790、minsize 880×660，body 不是滚动区；默认尺寸四个主要界面已截图检查并修过 preview 溢出。小屏/125%+ DPI/非中文路径未手工走查。
 11. **测试窗口。** `tests/test_gui_flow.py` 创建 Tk root 并 mock 后端，无显示环境 skip；本轮修过 after 回调未取消导致的 Tk 清理噪声。不要在测试里用真实 `capture_session`/网络/UAC。`gui_live_test.py` 没有单元测试，仅由 2026-12-30 的冻结 GUI 实机验证覆盖。
 12. **版本与发布状态。** 0.2.0-rc.1 只是候选版：live 通过但手工 UI/干净 VM/真实 UAC 交互/代码签名/Release 均未做；未创建 Tag/Release。按用户版本规则，正式稳定版需等 bug/验证收尾后再出。
@@ -205,7 +205,7 @@ python -m pip install ".[build]"
 python tools/build_portable.py
 ```
 
-本轮交接提交时 tracked 文件数：`<本次提交后回填>`。`--secrets` 可在本地加一份仓外私有 denylist 做更严格扫描，绝不能提交 denylist 或其匹配到的值。
+本轮交接提交时 tracked 文件数为 47。`--secrets` 可在本地加一份仓外私有 denylist 做更严格扫描，绝不能提交 denylist 或其匹配到的值。
 
 只读系统清理核查（PowerShell；不要为诊断随意改系统）：
 
