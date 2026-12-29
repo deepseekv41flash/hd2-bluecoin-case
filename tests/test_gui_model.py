@@ -194,6 +194,58 @@ class ErrorTranslationTests(unittest.TestCase):
         self.assertIn("170839374", text)
         self.assertIn("不会自动发送剩余活动", text)
 
+    def test_parse_send_plan_bounds_and_messages(self) -> None:
+        self.assertEqual(gm.parse_send_plan(" 1 ", "5"), (1, 5.0))
+        self.assertEqual(gm.parse_send_plan("20", "0"), (20, 0.0))
+        for passes_text, interval_text in ((0, 5), (21, 5), ("1.5", 5), ("x", 5),
+                                           (1, -1), (1, 301), (1, "nan"), (1, "inf"), (1, "x")):
+            with self.subTest(passes=passes_text, interval=interval_text):
+                with self.assertRaises(ValueError):
+                    gm.parse_send_plan(str(passes_text), str(interval_text))
+
+    def test_multi_pass_stop_summary_for_429_and_cancel(self) -> None:
+        limited = {
+            "stopped_reason": "not_accepted", "passes_requested": 3, "passes_completed": 1,
+            "rate_limited": True, "cancelled": False,
+            "activities": [{"activity_id": 2140130854, "status": 429, "accepted": False,
+                            "rewarded": False, "retry_after": "12"}],
+        }
+        text = gm.describe_stopped_reason(limited)
+        self.assertIn("1/3", text)
+        self.assertIn("HTTP 429", text)
+        self.assertIn("Retry-After：12", text)
+        self.assertIn("后续轮次已停止", text)
+        cancelled = {
+            "stopped_reason": "cancelled", "passes_requested": 4, "passes_completed": 2,
+            "rate_limited": False, "cancelled": True,
+            "activities": [{"activity_id": 1967761220, "status": 200, "accepted": True,
+                            "rewarded": True, "hash_status": "SignatureValid"}],
+        }
+        text = gm.describe_stopped_reason(cancelled)
+        self.assertIn("2/4", text)
+        self.assertIn("已按请求停止", text)
+        self.assertNotIn("：已停止，不补发", text)
+        done = {"stopped_reason": None, "passes_requested": 2, "passes_completed": 2, "activities": []}
+        self.assertIn("2 轮全部完成", gm.describe_stopped_reason(done))
+
+    def test_sanitize_report_keeps_repeat_aggregates_without_secrets(self) -> None:
+        report = {
+            "ok": False, "passes_requested": 3, "passes_completed": 1, "pass_interval_seconds": 2.5,
+            "rate_limited": True, "cancelled": False, "stopped_reason": "not_accepted",
+            "activities": [{"activity_id": 2140130854, "pass_index": 2, "status": 429,
+                            "accepted": False, "rewarded": False, "retry_after": "12",
+                            "x_signature": "sig-secret", "request_payload": {"uniqueId": 1}}],
+        }
+        out = gm.sanitize_report(report, token=TOKEN)
+        assert out is not None
+        self.assertEqual(out["passes_requested"], 3)
+        self.assertEqual(out["passes_completed"], 1)
+        self.assertTrue(out["rate_limited"])
+        self.assertEqual(out["activities"][0]["pass_index"], 2)
+        self.assertEqual(out["activities"][0]["retry_after"], "12")
+        text = json.dumps(out)
+        self.assertNotIn("sig-secret", text)
+        self.assertNotIn("uniqueId", text)
     def test_preview_error_translation(self) -> None:
         self.assertIn("helldivers2.exe", gm.explain_preview_error(gm.GameNotFoundError("x"))[1])
         mapped = gm.explain_preview_error(KeyblockError("legacy signing table RVA is not mapped in this executable"))

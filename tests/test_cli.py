@@ -72,7 +72,7 @@ class CliTests(unittest.TestCase):
         return rc, out.getvalue(), err.getvalue()
 
     def test_dry_run_is_default_and_never_calls_redeem(self) -> None:
-        with mock.patch.object(cli, "redeem", side_effect=AssertionError("network attempted")) as fake:
+        with mock.patch.object(cli, "redeem_passes", side_effect=AssertionError("network attempted")) as fake:
             rc, out, err = self.run_cli(self.base)
         self.assertEqual(rc, 0, err)
         fake.assert_not_called()
@@ -88,7 +88,7 @@ class CliTests(unittest.TestCase):
         self.assertNotIn(TOKEN, err)
 
     def test_dry_run_json_plan_is_sanitized(self) -> None:
-        with mock.patch.object(cli, "redeem", side_effect=AssertionError("network attempted")):
+        with mock.patch.object(cli, "redeem_passes", side_effect=AssertionError("network attempted")):
             rc, out, err = self.run_cli([*self.base, "--json"])
         self.assertEqual(rc, 0, err)
         plan = json.loads(out)
@@ -103,7 +103,7 @@ class CliTests(unittest.TestCase):
     def test_confirm_sends_once_with_expected_kwargs_and_writes_sanitized_report(self) -> None:
         report = sample_report(ok=True)
         out_file = self.tmp / "results" / "run.json"
-        with mock.patch.object(cli, "redeem", return_value=report) as fake:
+        with mock.patch.object(cli, "redeem_passes", return_value=report) as fake:
             rc, out, err = self.run_cli([*self.base, "--confirm-send", "--out", str(out_file), "--json"])
         self.assertEqual(rc, 0, err)
         self.assertEqual(err, "")
@@ -115,6 +115,8 @@ class CliTests(unittest.TestCase):
         self.assertEqual(kwargs["key_id"], client.LEGACY_KEY_ID)
         self.assertEqual(kwargs["timeout"], 20.0)
         self.assertEqual(kwargs["delay"], client.DEFAULT_DELAY_SECONDS)
+        self.assertEqual(kwargs["passes"], 1)
+        self.assertEqual(kwargs["pass_interval"], client.DEFAULT_PASS_INTERVAL_SECONDS)
         parsed = json.loads(out)
         self.assertEqual(parsed, report)
         saved = out_file.read_text(encoding="utf-8")
@@ -131,7 +133,7 @@ class CliTests(unittest.TestCase):
         report["activities"][0]["rewarded"] = False
         report["activities"][0]["rewards"] = []
         report["activities"][0]["hash_status"] = None
-        with mock.patch.object(cli, "redeem", return_value=report) as fake:
+        with mock.patch.object(cli, "redeem_passes", return_value=report) as fake:
             rc, out, err = self.run_cli([*self.base, "--confirm-send"])
         self.assertEqual(rc, 1)
         self.assertEqual(err, "")
@@ -144,7 +146,7 @@ class CliTests(unittest.TestCase):
         self.assertNotIn(TOKEN, out)
 
     def test_confirm_without_confirm_flag_never_calls_redeem(self) -> None:
-        with mock.patch.object(cli, "redeem", side_effect=AssertionError("must not send")) as fake:
+        with mock.patch.object(cli, "redeem_passes", side_effect=AssertionError("must not send")) as fake:
             rc, out, _ = self.run_cli(self.base)
         self.assertEqual(rc, 0)
         fake.assert_not_called()
@@ -162,12 +164,16 @@ class CliTests(unittest.TestCase):
             ([*self.base, "--delay", "31"], "delay must be"),
             ([*self.base, "--delay", "-1"], "delay must be"),
             ([*self.base, "--timeout", "0"], "timeout must be"),
+            ([*self.base, "--passes", "0"], "passes must be"),
+            ([*self.base, "--passes", "21"], "passes must be"),
+            ([*self.base, "--pass-interval", "-1"], "pass interval must be"),
+            ([*self.base, "--pass-interval", "301"], "pass interval must be"),
             ([*self.base, "--ua", "bad\nua"], "UA must not contain newlines"),
             ([*self.base, "--key-id", "bad\nid"], "key_id must not contain newlines"),
         ]
         for args, expected in cases:
             with self.subTest(expected=expected):
-                with mock.patch.object(cli, "redeem", side_effect=AssertionError("must not send")):
+                with mock.patch.object(cli, "redeem_passes", side_effect=AssertionError("must not send")):
                     rc, out, err = self.run_cli(args)
                 self.assertEqual(rc, 2)
                 self.assertIn(expected, err)
@@ -179,14 +185,14 @@ class CliTests(unittest.TestCase):
             rc, _, err = self.run_cli(["redeem", "--token-file", str(self.token_file), "--exe", str(self.tmp / "synthetic.exe")])
         self.assertEqual(rc, 0, err)
         fake.assert_called_once()
-        with mock.patch.object(cli, "redeem", side_effect=AssertionError("must not send")):
+        with mock.patch.object(cli, "redeem_passes", side_effect=AssertionError("must not send")):
             rc, _, err = self.run_cli(["redeem", "--token-file", str(self.token_file), "--exe", str(self.tmp / "missing.exe")])
         self.assertEqual(rc, 2)
         self.assertIn("error:", err)
 
     def test_auto_detect_failure_has_actionable_message(self) -> None:
         with mock.patch.object(cli, "find_game_exe", return_value=None):
-            with mock.patch.object(cli, "redeem", side_effect=AssertionError("must not send")):
+            with mock.patch.object(cli, "redeem_passes", side_effect=AssertionError("must not send")):
                 rc, _, err = self.run_cli(["redeem", "--token-file", str(self.token_file)])
         self.assertEqual(rc, 2)
         self.assertIn("could not auto-detect helldivers2.exe", err)
@@ -196,7 +202,7 @@ class CliTests(unittest.TestCase):
         report = sample_report(ok=True)
         bad_out = self.tmp / "existing-file-parent"
         bad_out.write_text("file, not directory", encoding="utf-8")
-        with mock.patch.object(cli, "redeem", return_value=report):
+        with mock.patch.object(cli, "redeem_passes", return_value=report):
             rc, out, err = self.run_cli([*self.base, "--confirm-send", "--out", str(bad_out / "run.json")])
         self.assertEqual(rc, 0)
         self.assertIn("warning: run completed but sanitized report could not be written", err)
@@ -245,6 +251,57 @@ class CliTests(unittest.TestCase):
             rc, out, err = self.run_cli(["cleanup"])
         self.assertEqual(rc, 1)
         self.assertIn("cleanup failed: hosts still mapped", err)
+
+
+    def test_dry_run_json_plan_for_repeat_passes_is_bounded(self) -> None:
+        with mock.patch.object(cli, "redeem_passes", side_effect=AssertionError("network attempted")):
+            rc, out, err = self.run_cli([*self.base, "--passes", "4", "--pass-interval", "1.5", "--json"])
+        self.assertEqual(rc, 0, err)
+        plan = json.loads(out)
+        self.assertEqual(plan["passes_requested"], 4)
+        self.assertEqual(plan["pass_interval_seconds"], 1.5)
+        self.assertEqual(plan["max_requests"], 12)
+        self.assertNotIn(TOKEN, out)
+        with mock.patch.object(cli, "redeem_passes", side_effect=AssertionError("network attempted")):
+            rc, out, err = self.run_cli([*self.base, "--passes", "4", "--pass-interval", "1.5"])
+        self.assertEqual(rc, 0, err)
+        self.assertIn("passes     : 4 sequential", out)
+        self.assertIn("at most 12 requests", out)
+
+    def test_confirm_repeat_passes_stops_at_429_and_reports_aggregates(self) -> None:
+        report = sample_report(ok=False)
+        report["passes_requested"] = 3
+        report["passes_completed"] = 1
+        report["pass_interval_seconds"] = 2.5
+        report["rate_limited"] = True
+        report["cancelled"] = False
+        report["activity_total"] = 9
+        report["requests_sent"] = 4
+        report["stopped_reason"] = "not_accepted"
+        report["activities"] = [
+            {**activity_result(activity_id), "pass_index": 1} for activity_id in client.KNOWN_ACTIVITIES
+        ]
+        limited = activity_result(client.KNOWN_ACTIVITIES[0])
+        limited.update({"pass_index": 2, "status": 429, "accepted": False, "rewarded": False,
+                        "rewards": [], "hash_status": None, "retry_after": "12"})
+        report["activities"].append(limited)
+        with mock.patch.object(cli, "redeem_passes", return_value=report) as fake:
+            rc, out, err = self.run_cli([
+                *self.base, "--passes", "3", "--pass-interval", "2.5", "--confirm-send",
+            ])
+        self.assertEqual(rc, 1, err)
+        self.assertEqual(err, "")
+        fake.assert_called_once()
+        self.assertEqual(fake.call_args.kwargs["passes"], 3)
+        self.assertEqual(fake.call_args.kwargs["pass_interval"], 2.5)
+        self.assertIn("passes     : 1/3 completed", out)
+        self.assertIn("requests   : 4/9 sent", out)
+        self.assertIn("pass=2", out)
+        self.assertIn("status=429", out)
+        self.assertIn("retry_after: 12", out)
+        self.assertIn("rate_limit : HTTP 429 observed", out)
+        self.assertIn("Requested passes finished", out)
+        self.assertNotIn(TOKEN, out)
 
 
 if __name__ == "__main__":

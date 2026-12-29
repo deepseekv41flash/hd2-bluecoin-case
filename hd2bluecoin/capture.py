@@ -36,6 +36,10 @@ from .hostsfile import active_api_mappings, decode_hosts, system_hosts_path
 from .paths import capture_home
 from .proxy import CRLServer, CaptureProxyError, CaptureProxyServer
 
+# After hosts and CA trust are restored, existing game connections remain on
+# the local relay until the peer closes them or this bounded window ends.
+DEFAULT_DRAIN_SECONDS = 10.0
+
 
 class CaptureError(RuntimeError):
     """Structured capture failure with cleanup evidence.
@@ -100,6 +104,10 @@ class CaptureResult:
     cert_removed: bool
     elapsed_seconds: float
     phase: str = "complete"
+    drain_complete: bool | None = None
+    drain_seconds: float | None = None
+    drain_force_closed: int | None = None
+    drain_graceful_closed: int | None = None
 
 
 ProgressCallback = Callable[[CaptureEvent], None]
@@ -155,7 +163,20 @@ def _stop_retained_services(log) -> int:
             if server is None:
                 continue
             try:
-                server.stop()
+                if label == "relay":
+                    report = server.stop(grace=DEFAULT_DRAIN_SECONDS)
+                    if isinstance(report, dict):
+                        log(
+                            "[capture] retained relay drain: drained=%s waited=%.3fs graceful_closed=%s forced=%s"
+                            % (
+                                report.get("drained"),
+                                float(report.get("waited_seconds", 0.0)),
+                                report.get("graceful_closed"),
+                                report.get("connections_force_closed"),
+                            )
+                        )
+                else:
+                    server.stop()
             except Exception as exc:  # keep trying the other service
                 log(f"[capture] could not stop retained {label} service: {type(exc).__name__}")
     if services:
@@ -300,6 +321,7 @@ def capture_session(
     log=print,
     progress: ProgressCallback | None = None,
     cancel_event: threading.Event | None = None,
+    drain_seconds: float = DEFAULT_DRAIN_SECONDS,
 ) -> CaptureResult:
     """Arm local capture, wait for a live session token, fully restore.
 
@@ -319,9 +341,10 @@ def capture_session(
             pass
 
     try:
-        token = _capture_session_impl(
+        token, relay_drain = _capture_session_impl(
             timeout=timeout, launch_game=launch_game, listen_ip=listen_ip,
             crl_port=crl_port, log=log, emit=emit, cancel_event=cancel_event,
+            drain_seconds=drain_seconds,
         )
     except CaptureError as exc:
         emit(
@@ -334,16 +357,35 @@ def capture_session(
         emit("error", "capture interrupted", code="cancelled", cleanup_complete=None)
         raise
     elapsed = round(time.monotonic() - started, 3)
-    emit("complete", "capture succeeded; hosts verified clean, CA removed, services stopped", elapsed_seconds=elapsed)
+    relay_drain = relay_drain or {}
+    drain_ok = bool(
+        relay_drain.get("drained")
+        or (
+            relay_drain.get("connections_force_closed") == 0
+            and (relay_drain.get("graceful_closed") or 0) > 0
+        )
+    )
+    emit(
+        "complete", "capture succeeded; hosts verified clean, CA removed, relay drained and stopped",
+        elapsed_seconds=elapsed,
+        drain_complete=drain_ok,
+        drain_seconds=relay_drain.get("waited_seconds"),
+        drain_force_closed=relay_drain.get("connections_force_closed"),
+        drain_graceful_closed=relay_drain.get("graceful_closed"),
+    )
     return CaptureResult(
-        token=token, hosts_clean=True, cert_removed=True, elapsed_seconds=elapsed, phase="complete"
+        token=token, hosts_clean=True, cert_removed=True, elapsed_seconds=elapsed, phase="complete",
+        drain_complete=drain_ok,
+        drain_seconds=relay_drain.get("waited_seconds"),
+        drain_force_closed=relay_drain.get("connections_force_closed"),
+        drain_graceful_closed=relay_drain.get("graceful_closed"),
     )
 
 
 def _capture_session_impl(
     *, timeout: float, launch_game: bool, listen_ip: str | None, crl_port: int | None,
-    log, emit, cancel_event: threading.Event | None,
-) -> str:
+    log, emit, cancel_event: threading.Event | None, drain_seconds: float,
+) -> tuple[str, dict | None]:
     def cancelled() -> bool:
         return cancel_event is not None and cancel_event.is_set()
 
@@ -355,6 +397,14 @@ def _capture_session_impl(
     if not isinstance(timeout, (int, float)) or isinstance(timeout, bool) or not (5 <= float(timeout) <= 1800):
         raise CaptureError(
             "capture timeout must be between 5 and 1800 seconds", code="invalid_timeout",
+            phase="prepare", cleanup_complete=True,
+        )
+    if (
+        not isinstance(drain_seconds, (int, float)) or isinstance(drain_seconds, bool)
+        or not (0 <= float(drain_seconds) <= 60)
+    ):
+        raise CaptureError(
+            "relay drain grace must be between 0 and 60 seconds", code="invalid_drain_grace",
             phase="prepare", cleanup_complete=True,
         )
     if cancelled():
@@ -501,6 +551,7 @@ def _capture_session_impl(
     interrupted = False
     arm_not_started = False
     disarm_result: dict | None = None
+    relay_drain: dict | None = None
     hosts_clean = False
     log(f"[capture] local CRL: http://127.0.0.1:{crl_p}/ca.crl")
     log(f"[capture] local TLS relay listening: {ip}:443 -> {', '.join(origin_ips)}:443 (verified TLS)")
@@ -614,7 +665,19 @@ def _capture_session_impl(
         else:
             if proxy is not None:
                 try:
-                    proxy.stop()
+                    report = proxy.stop(grace=float(drain_seconds))
+                    if isinstance(report, dict):
+                        relay_drain = report
+                        log(
+                            "[capture] relay drain: drained=%s waited=%.3fs "
+                            "graceful_closed=%s force_closed=%s (hosts and CA already restored)"
+                            % (
+                                report.get("drained"),
+                                float(report.get("waited_seconds", 0.0)),
+                                report.get("graceful_closed"),
+                                report.get("connections_force_closed"),
+                            )
+                        )
                 except Exception as exc:
                     log(f"[capture] relay stop error: {type(exc).__name__}: {exc}")
             if crl_server is not None:
@@ -625,7 +688,7 @@ def _capture_session_impl(
             cert_removed = bool(disarm_result and disarm_result.get("cert_removed"))
             if cert_removed:
                 _cleanup_private_files(home)
-                log("[capture] cleanup complete: hosts verified clean, local CA removed, relay stopped.")
+                log("[capture] cleanup complete: hosts verified clean, local CA removed, relay drained/stopped.")
             else:
                 detail = "" if not disarm_result else str(disarm_result.get("error", ""))
                 log(
@@ -685,7 +748,7 @@ def _capture_session_impl(
     if failure is not None:
         raise failure
     assert token is not None
-    return token
+    return token, relay_drain
 
 
 def capture_token(
@@ -697,11 +760,12 @@ def capture_token(
     log=print,
     progress: ProgressCallback | None = None,
     cancel_event: threading.Event | None = None,
+    drain_seconds: float = DEFAULT_DRAIN_SECONDS,
 ) -> str:
     """Compatibility wrapper returning only the captured token."""
     return capture_session(
         timeout=timeout, launch_game=launch_game, listen_ip=listen_ip, crl_port=crl_port,
-        log=log, progress=progress, cancel_event=cancel_event,
+        log=log, progress=progress, cancel_event=cancel_event, drain_seconds=drain_seconds,
     ).token
 
 

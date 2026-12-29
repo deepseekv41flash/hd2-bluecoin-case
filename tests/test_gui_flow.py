@@ -40,6 +40,24 @@ def sample_report() -> dict:
     }
 
 
+def sample_repeat_report() -> dict:
+    report = sample_report()
+    activities = [{**item, "pass_index": 1} for item in report["activities"]]
+    limited = {
+        **report["activities"][0], "pass_index": 2, "status": 429,
+        "accepted": False, "rewarded": False, "rewards": [],
+        "hash_status": None, "retry_after": "12",
+    }
+    activities.append(limited)
+    report.update({
+        "ok": False, "activity_total": 6, "requests_sent": 4,
+        "stopped_reason": "not_accepted", "passes_requested": 2,
+        "passes_completed": 1, "pass_interval_seconds": 1.5,
+        "rate_limited": True, "cancelled": False, "activities": activities,
+    })
+    return report
+
+
 class FakeBackend:
     def __init__(self) -> None:
         self.capture_calls: list[dict] = []
@@ -86,7 +104,7 @@ class FakeBackend:
         self.preview_calls.append(exe_path)
         return BLOCK, Path("helldivers2.exe")
 
-    def redeem(self, **kwargs):
+    def redeem_passes(self, **kwargs):
         self.redeem_calls.append(kwargs)
         return self.report
 
@@ -112,7 +130,7 @@ class GuiFlowTests(unittest.TestCase):
         self._stack.enter_context(mock.patch.object(gui.gm, "load_signing_material", side_effect=self.backend.load_signing_material))
         self._stack.enter_context(mock.patch.object(gui.gm, "inspect_system_status", return_value=gm.ready_status()))
         self._stack.enter_context(mock.patch.object(gui.gm, "inspect_system_status", return_value=gm.ready_status()))
-        self._stack.enter_context(mock.patch.object(gui, "redeem", side_effect=self.backend.redeem))
+        self._stack.enter_context(mock.patch.object(gui, "redeem_passes", side_effect=self.backend.redeem_passes))
         self.app = gui.BlueCoinApp(self.root)
 
     def _dispose_root(self) -> None:
@@ -182,7 +200,12 @@ class GuiFlowTests(unittest.TestCase):
         self.assertEqual(ask.call_args.kwargs.get("default"), "no")
         self._pump(lambda: app.phase == "result" and not app.busy)
         self.assertEqual(len(self.backend.redeem_calls), 1)
-        self.assertEqual(self.backend.redeem_calls[0], {"token": TOKEN, "keyblock": BLOCK})
+        call = self.backend.redeem_calls[0]
+        self.assertEqual(call["token"], TOKEN)
+        self.assertEqual(call["keyblock"], BLOCK)
+        self.assertEqual(call["passes"], 1)
+        self.assertEqual(call["pass_interval"], gui.DEFAULT_PASS_INTERVAL_SECONDS)
+        self.assertIsInstance(call["cancel_event"], threading.Event)
         self.assertEqual(app.report["requests_sent"], 3)
         self.assertIn("已完成", app.status_title.cget("text"))
 
@@ -265,6 +288,80 @@ class GuiFlowTests(unittest.TestCase):
         self._pump(lambda: app.phase == "start" and not app.busy)
         self.assertIsNone(app.token)
         self.assertFalse(app.system_unclean)
+
+    def test_repeat_passes_confirm_uses_same_session_and_stops_on_429(self) -> None:
+        app = self.app
+        app._start_capture()
+        self._pump(lambda: app.phase == "preview" and not app.busy)
+        self.backend.report = sample_repeat_report()
+        app.passes_var.set("2")
+        app.pass_interval_var.set("1.5")
+        with mock.patch.object(gui.messagebox, "askyesno", return_value=True) as ask:
+            app._confirm_and_send()
+        ask.assert_called_once()
+        self.assertEqual(ask.call_args.kwargs.get("default"), "no")
+        self.assertIn("2 轮", ask.call_args.kwargs.get("message", ""))
+        self._pump(lambda: app.phase == "result" and not app.busy)
+        self.assertEqual(len(self.backend.redeem_calls), 1)
+        call = self.backend.redeem_calls[0]
+        self.assertEqual(call["token"], TOKEN)
+        self.assertEqual(call["passes"], 2)
+        self.assertEqual(call["pass_interval"], 1.5)
+        self.assertIn("429", app.status_title.cget("text"))
+        tree = app._body_refs["result_tree"]
+        values = [tree.item(item_id, "values") for item_id in tree.get_children()]
+        self.assertEqual(len(values), 6)
+        self.assertEqual(values[3][0], "2")
+        self.assertEqual(values[3][3], "429")
+        self.assertEqual(values[3][5], "未接受")
+        self.assertEqual(values[5][5], "未发送（已停止）")
+        self.assertIn("HTTP 429", gm.describe_stopped_reason(app.report or {}))
+        snapshot = app._diagnostics_snapshot()
+        dumped = json.dumps(snapshot, ensure_ascii=False)
+        self.assertNotIn(TOKEN, dumped)
+        self.assertNotIn("sig-secret", dumped)
+        self.assertTrue(snapshot["report"]["rate_limited"])
+        self.assertEqual(snapshot["report"]["passes_completed"], 1)
+        app._reset_to_start()
+        self.assertEqual(app.passes_var.get(), "1")
+        self.assertEqual(app.pass_interval_var.get(), f"{gui.DEFAULT_PASS_INTERVAL_SECONDS:g}")
+
+    def test_invalid_repeat_plan_blocks_send_without_network(self) -> None:
+        app = self.app
+        app.token = TOKEN
+        app.keyblock = BLOCK
+        app.phase = "preview"
+        app._render()
+        # Spinbox clamps values set before it exists; user edits happen after render.
+        app.passes_var.set("0")
+        with mock.patch.object(gui.messagebox, "showwarning") as warn, \
+             mock.patch.object(gui.messagebox, "askyesno") as ask:
+            app._confirm_and_send()
+        warn.assert_called_once()
+        ask.assert_not_called()
+        self.assertEqual(self.backend.redeem_calls, [])
+        self.assertEqual(app.phase, "preview")
+
+    def test_stop_sending_sets_cancel_event_between_passes(self) -> None:
+        app = self.app
+        app.token = TOKEN
+        app.keyblock = BLOCK
+        app.phase = "preview"
+        app.passes_var.set("3")
+        app._render()
+        original = threading.Event()
+        app.send_cancel_event = original
+        app.active_kind = "send"
+        app.busy = True
+        app.phase = "sending"
+        app.send_passes_requested = 3
+        app._render()
+        app._cancel_sending()
+        self.assertTrue(original.is_set())
+        self.assertIn("停止后续轮次", app.status_title.cget("text"))
+        self.assertEqual(str(app._body_refs["stop_send_btn"].cget("state")), "disabled")
+        app.busy = False
+        app.active_kind = None
 
 
 if __name__ == "__main__":

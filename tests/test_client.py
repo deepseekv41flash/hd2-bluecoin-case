@@ -334,5 +334,127 @@ class SendAndRedeemTests(unittest.TestCase):
                 self.assertNotIn(TOKEN, str(ctx.exception))
 
 
+class RepeatedRedeemTests(unittest.TestCase):
+    def test_redeem_passes_reuses_token_with_fresh_requests_and_cooldown(self) -> None:
+        rewards = [[2254107389], [1276729503, 2398121714], [3608481516]] * 2
+        opener = SequenceOpener([
+            FakeResponse(200, {"HashStatus": "SignatureValid"}, success_body(r))
+            for r in rewards
+        ])
+        sleeps: list[float] = []
+        report = client.redeem_passes(
+            token=TOKEN, keyblock=BLOCK, ua=UA, key_id=KEY_ID,
+            passes=2, pass_interval=3.0, timeout=9.0, delay=0.25,
+            opener=opener, sleep=sleeps.append,
+        )
+        self.assertTrue(report["ok"])
+        self.assertEqual(report["passes_requested"], 2)
+        self.assertEqual(report["passes_completed"], 2)
+        self.assertEqual(report["activity_total"], 6)
+        self.assertEqual(report["requests_sent"], 6)
+        self.assertEqual([item["pass_index"] for item in report["activities"]], [1, 1, 1, 2, 2, 2])
+        self.assertEqual(sleeps, [0.25, 0.25, 3.0, 0.25, 0.25])
+        self.assertFalse(report["rate_limited"])
+        self.assertFalse(report["cancelled"])
+        mission_ids: list[str] = []
+        for (req, timeout), expected_activity in zip(opener.calls, list(client.KNOWN_ACTIVITIES) * 2):
+            self.assertEqual(timeout, 9.0)
+            payload = json.loads(req.data)
+            self.assertEqual(payload["activityId32"], expected_activity)
+            mission_ids.append(payload["missionId"])
+            headers = signed_headers(req)
+            self.assertEqual(headers["authorization"], "session " + TOKEN)
+            self.assertEqual(headers["x-signature"], signing.compute_signature(
+                body=req.data, ct=int(headers["ct"]), user_agent=UA, key_id=KEY_ID, keyblock=BLOCK,
+            ))
+        self.assertEqual(len(set(mission_ids)), 6)
+        dumped = json.dumps(report)
+        self.assertNotIn(TOKEN, dumped)
+        self.assertNotIn("platformAccountId", dumped)
+        self.assertNotIn(BLOCK.hex(), dumped)
+
+    def test_redeem_passes_stops_immediately_on_http_429_with_retry_after(self) -> None:
+        outcomes = [
+            FakeResponse(200, {"HashStatus": "SignatureValid"}, success_body([1]))
+            for _ in range(3)
+        ]
+        outcomes.append(http_error(429, b'{"message":"slow down"}', {"Retry-After": "17", "HashStatus": ""}))
+        opener = SequenceOpener(outcomes)
+        sleeps: list[float] = []
+        report = client.redeem_passes(
+            token=TOKEN, keyblock=BLOCK, ua=UA, key_id=KEY_ID,
+            passes=4, pass_interval=1.0, delay=0.25, opener=opener, sleep=sleeps.append,
+        )
+        self.assertFalse(report["ok"])
+        self.assertEqual(report["passes_completed"], 1)
+        self.assertEqual(report["requests_sent"], 4)
+        self.assertEqual(report["activity_total"], 12)
+        self.assertEqual(report["stopped_reason"], "not_accepted")
+        self.assertTrue(report["rate_limited"])
+        self.assertEqual(len(opener.calls), 4)
+        self.assertEqual(sleeps, [0.25, 0.25, 1.0])
+        item = report["activities"][-1]
+        self.assertEqual(item["pass_index"], 2)
+        self.assertEqual(item["status"], 429)
+        self.assertEqual(item["retry_after"], "17")
+        self.assertFalse(item["rewarded"])
+        self.assertNotIn(TOKEN, json.dumps(report))
+
+    def test_redeem_passes_stops_on_empty_rewards_after_first_pass(self) -> None:
+        outcomes = [
+            FakeResponse(200, {"HashStatus": "SignatureValid"}, success_body([1]))
+            for _ in range(3)
+        ] + [FakeResponse(200, {"HashStatus": "SignatureValid"}, b'{"rewards":[]}')]
+        opener = SequenceOpener(outcomes)
+        sleeps: list[float] = []
+        report = client.redeem_passes(
+            token=TOKEN, keyblock=BLOCK, ua=UA, key_id=KEY_ID,
+            passes=3, pass_interval=2.0, delay=0.1, opener=opener, sleep=sleeps.append,
+        )
+        self.assertFalse(report["ok"])
+        self.assertEqual(report["passes_completed"], 1)
+        self.assertEqual(report["requests_sent"], 4)
+        self.assertEqual(report["stopped_reason"], "no_rewards")
+        self.assertFalse(report["rate_limited"])
+        self.assertEqual(len(opener.calls), 4)
+        self.assertEqual(sleeps, [0.1, 0.1, 2.0])
+
+    def test_redeem_passes_cancel_during_cooldown_stops_before_next_pass(self) -> None:
+        import threading
+        opener = SequenceOpener([
+            FakeResponse(200, {"HashStatus": "SignatureValid"}, success_body([1]))
+            for _ in range(3)
+        ])
+        event = threading.Event()
+        sleeps: list[float] = []
+        def fake_sleep(seconds: float) -> None:
+            sleeps.append(seconds)
+            event.set()
+        report = client.redeem_passes(
+            token=TOKEN, keyblock=BLOCK, ua=UA, key_id=KEY_ID,
+            passes=3, pass_interval=2.0, delay=0.1, opener=opener,
+            sleep=fake_sleep, cancel_event=event,
+        )
+        self.assertFalse(report["ok"])
+        self.assertTrue(report["cancelled"])
+        self.assertEqual(report["passes_completed"], 1)
+        self.assertEqual(report["requests_sent"], 3)
+        self.assertEqual(report["stopped_reason"], "cancelled")
+        self.assertEqual(len(opener.calls), 3)
+        self.assertEqual(sleeps, [0.1, 0.1])
+
+    def test_redeem_passes_invalid_options_never_call_opener(self) -> None:
+        cases = [dict(passes=0), dict(passes=21), dict(passes=True), dict(passes=1.5),
+                 dict(pass_interval=-0.1), dict(pass_interval=301), dict(pass_interval=True)]
+        for override in cases:
+            with self.subTest(keys=override):
+                opener = SequenceOpener([FakeResponse(200, {"HashStatus": "SignatureValid"}, success_body([1]))])
+                kwargs = dict(token=TOKEN, keyblock=BLOCK, ua=UA, key_id=KEY_ID, opener=opener, sleep=lambda _: None)
+                kwargs.update(override)
+                with self.assertRaises(client.ClientError):
+                    client.redeem_passes(**kwargs)
+                self.assertEqual(opener.calls, [])
+
+
 if __name__ == "__main__":
     unittest.main()

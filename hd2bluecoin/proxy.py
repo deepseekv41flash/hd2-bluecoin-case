@@ -9,6 +9,7 @@ does not write request or response bodies.
 
 from __future__ import annotations
 
+import math
 import re
 import socket
 import ssl
@@ -24,6 +25,11 @@ AUTH_HEADER_RE = re.compile(
     rb"(?im)^authorization:[ \t]*session[ \t]+([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})[ \t]*\r?$"
 )
 TAIL_LIMIT = 8192
+# Short socket timeouts let relay threads wake up to notice stop().  They also
+# bound the wait for a peer's close_notify during the graceful TLS teardown.
+RELAY_POLL_SECONDS = 0.5
+TLS_CLOSE_NOTIFY_TIMEOUT = 0.75
+GRACEFUL_STOP_WAIT_SECONDS = 2.5
 
 
 class CaptureProxyError(RuntimeError):
@@ -138,7 +144,11 @@ class CaptureProxyServer:
         self._on_log = on_log or (lambda _message: None)
         self._handshake_timeout = handshake_timeout
         self._stop = threading.Event()
+        self._accept_stop = threading.Event()
+        self._stop_lock = threading.Lock()
         self._lock = threading.Lock()
+        self._connections_zero = threading.Condition(self._lock)
+        self._connections = 0
         self._active: set[socket.socket] = set()
         self._token: str | None = None
         self._token_event = threading.Event()
@@ -189,17 +199,39 @@ class CaptureProxyServer:
 
     def _accept_loop(self) -> None:
         assert self._listener is not None
-        while not self._stop.is_set():
+        while not self._stop.is_set() and not self._accept_stop.is_set():
             try:
                 raw, _addr = self._listener.accept()
             except socket.timeout:
                 continue
             except OSError:
                 break
-            self._track(raw)
-            threading.Thread(
-                target=self._handle_client, args=(raw,), name="capture-conn", daemon=True
-            ).start()
+            # Registration is atomic with the draining decision: once stop()
+            # starts closing the listener, a connection that raced with it is
+            # rejected instead of being left untracked in a half-open state.
+            with self._lock:
+                if self._stop.is_set() or self._accept_stop.is_set():
+                    try:
+                        raw.close()
+                    except OSError:
+                        pass
+                    break
+                self._connections += 1
+                self._active.add(raw)
+            try:
+                threading.Thread(
+                    target=self._handle_client, args=(raw,), name="capture-conn", daemon=True
+                ).start()
+            except Exception:
+                with self._lock:
+                    self._active.discard(raw)
+                    self._connections -= 1
+                    if self._connections == 0:
+                        self._connections_zero.notify_all()
+                try:
+                    raw.close()
+                except OSError:
+                    pass
 
     def _on_token(self, token: str) -> None:
         with self._token_lock:
@@ -249,14 +281,20 @@ class CaptureProxyServer:
             raw.settimeout(self._handshake_timeout)
             client_tls = self._server_ctx.wrap_socket(raw, server_side=True)
             self._track(client_tls)
-            client_tls.settimeout(None)
+            client_tls.settimeout(RELAY_POLL_SECONDS)
             upstream = self._connect_upstream()
-            upstream.settimeout(None)
+            upstream.settimeout(RELAY_POLL_SECONDS)
             self._track(upstream)
             with self._lock:
                 self._tunnels += 1
             self._log("TLS relay established to verified upstream")
             self._relay(client_tls, upstream)
+            if self._stop.is_set():
+                # A hard shutdown of a live TLS socket shows up as a transport
+                # error in the game (Error 56/7).  Tell both peers with a TLS
+                # close_notify instead, so the game can reconnect via restored
+                # direct DNS/hosts without treating the session as broken.
+                self._graceful_tls_shutdown(client_tls, upstream)
         except (OSError, ssl.SSLError, CaptureProxyError) as exc:
             if not self._stop.is_set():
                 self._log(f"connection ended before relay: {type(exc).__name__}")
@@ -271,6 +309,10 @@ class CaptureProxyServer:
                         sock.close()
                     except OSError:
                         pass
+            with self._lock:
+                self._connections -= 1
+                if self._connections == 0:
+                    self._connections_zero.notify_all()
 
     def _relay(self, client: ssl.SSLSocket, upstream: ssl.SSLSocket) -> None:
         scanner = TokenScanner(self._on_token, api_host=self.api_host)
@@ -278,33 +320,49 @@ class CaptureProxyServer:
         def client_to_upstream() -> None:
             try:
                 while not self._stop.is_set():
-                    data = client.recv(65536)
+                    try:
+                        data = client.recv(65536)
+                    except (
+                        socket.timeout, TimeoutError, BlockingIOError,
+                        ssl.SSLWantReadError, ssl.SSLWantWriteError,
+                    ):
+                        continue
                     if not data:
                         break
                     scanner.feed(data)
                     upstream.sendall(data)
-            except (OSError, ssl.SSLError):
-                pass
+            except (OSError, ssl.SSLError) as exc:
+                if not self._stop.is_set() and not isinstance(exc, ssl.SSLError):
+                    self._log(f"relay client->upstream ended: {type(exc).__name__}")
             finally:
-                try:
-                    upstream.shutdown(socket.SHUT_WR)
-                except OSError:
-                    pass
+                if not self._stop.is_set():
+                    try:
+                        upstream.shutdown(socket.SHUT_WR)
+                    except OSError:
+                        pass
 
         def upstream_to_client() -> None:
             try:
                 while not self._stop.is_set():
-                    data = upstream.recv(65536)
+                    try:
+                        data = upstream.recv(65536)
+                    except (
+                        socket.timeout, TimeoutError, BlockingIOError,
+                        ssl.SSLWantReadError, ssl.SSLWantWriteError,
+                    ):
+                        continue
                     if not data:
                         break
                     client.sendall(data)
-            except (OSError, ssl.SSLError):
-                pass
+            except (OSError, ssl.SSLError) as exc:
+                if not self._stop.is_set() and not isinstance(exc, ssl.SSLError):
+                    self._log(f"relay upstream->client ended: {type(exc).__name__}")
             finally:
-                try:
-                    client.shutdown(socket.SHUT_WR)
-                except OSError:
-                    pass
+                if not self._stop.is_set():
+                    try:
+                        client.shutdown(socket.SHUT_WR)
+                    except OSError:
+                        pass
 
         a = threading.Thread(target=client_to_upstream, name="capture-up", daemon=True)
         b = threading.Thread(target=upstream_to_client, name="capture-down", daemon=True)
@@ -313,30 +371,117 @@ class CaptureProxyServer:
         a.join()
         b.join()
 
-    def stop(self) -> None:
-        self._stop.set()
-        listener = self._listener
-        if listener is not None:
+    @staticmethod
+    def _graceful_tls_shutdown(client: ssl.SSLSocket, upstream: ssl.SSLSocket) -> None:
+        """Send TLS close_notify toward both peers, then release raw sockets."""
+        for tls in (client, upstream):
             try:
-                listener.close()
+                tls.settimeout(TLS_CLOSE_NOTIFY_TIMEOUT)
+                raw = tls.unwrap()
+            except (OSError, ssl.SSLError, ValueError):
+                continue
+            try:
+                raw.close()
             except OSError:
                 pass
-        with self._lock:
-            active = list(self._active)
-        for sock in active:
-            try:
-                sock.shutdown(socket.SHUT_RDWR)
-            except OSError:
-                pass
-            try:
-                sock.close()
-            except OSError:
-                pass
-        thread = self._accept_thread
-        if thread is not None and thread is not threading.current_thread():
-            thread.join(timeout=3)
+
+    def stop(self, grace: float = 0.0) -> dict:
+        """Stop accepting, optionally drain existing relays, then force-close.
+
+        ``grace=0`` keeps the historical immediate stop.  With a positive
+        grace, the listener closes first while already accepted tunnels keep
+        forwarding both directions.  If the peer closes them in time this
+        returns as soon as the last relay has ended.  At the deadline the
+        remaining relays receive the usual shutdown; the returned report says
+        whether that forced path was needed.  This method never blocks longer
+        than the grace plus a bounded TLS close-notify window.
+        """
+        if (
+            not isinstance(grace, (int, float))
+            or isinstance(grace, bool)
+            or not math.isfinite(float(grace))
+            or float(grace) < 0
+        ):
+            raise ValueError("grace must be a finite non-negative number")
+        grace = float(grace)
+        with self._stop_lock:
+            already_stopped = self._stop.is_set()
+            started = time.monotonic()
+            self._accept_stop.set()
+            listener = self._listener
+            if listener is not None:
+                try:
+                    listener.close()
+                except OSError:
+                    pass
+            thread = self._accept_thread
+
+            drained = already_stopped
+            remaining = 0
+            graceful_closed = 0
+            if not already_stopped:
+                deadline = started + grace
+                with self._lock:
+                    while self._connections > 0:
+                        remaining_wait = deadline - time.monotonic()
+                        if remaining_wait <= 0:
+                            break
+                        self._connections_zero.wait(timeout=remaining_wait)
+                    remaining = self._connections
+                    drained = remaining == 0
+                # Only now, after the optional drain window, interrupt relays.
+                self._stop.set()
+                if remaining > 0:
+                    # Let relay threads send close_notify and let both peers
+                    # finish the TLS shutdown before any hard socket close.
+                    close_deadline = time.monotonic() + GRACEFUL_STOP_WAIT_SECONDS
+                    with self._lock:
+                        while self._connections > 0:
+                            left = close_deadline - time.monotonic()
+                            if left <= 0:
+                                break
+                            self._connections_zero.wait(timeout=left)
+                        after_graceful = self._connections
+                    graceful_closed = max(0, remaining - after_graceful)
+                    remaining = after_graceful
+            if remaining > 0:
+                with self._lock:
+                    active = list(self._active)
+                for sock in active:
+                    try:
+                        sock.shutdown(socket.SHUT_RDWR)
+                    except OSError:
+                        pass
+                    try:
+                        sock.close()
+                    except OSError:
+                        pass
+            if thread is not None and thread is not threading.current_thread():
+                thread.join(timeout=3)
+            # Give handler finally-blocks a brief chance to finish cleanup,
+            # without extending the grace window by another drain interval.
+            if not drained:
+                settle = time.monotonic() + 0.5
+                with self._lock:
+                    while self._connections > 0:
+                        left = settle - time.monotonic()
+                        if left <= 0:
+                            break
+                        self._connections_zero.wait(timeout=left)
+            return {
+                "drained": bool(drained),
+                "grace_seconds": grace,
+                "waited_seconds": round(time.monotonic() - started, 3),
+                "connections_force_closed": int(remaining),
+                "graceful_closed": int(graceful_closed),
+            }
 
     @property
     def tunnels(self) -> int:
         with self._lock:
             return self._tunnels
+
+    @property
+    def open_connections(self) -> int:
+        with self._lock:
+            return self._connections

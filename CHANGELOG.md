@@ -2,6 +2,38 @@
 
 本项目遵循语义化版本风格的 `X.Y.Z[-alpha.N]`；新功能先进入 alpha，实机验证后转 rc，稳定后转正式版。
 
+## 0.3.0-rc.1 — 2026-12-30
+
+### Added
+
+- **同一次抓包、受控重复发包**：`client.redeem_passes()` 在同一个 session token 上顺序执行明确请求的 1–20 轮；每轮仍最多 3 条活动 POST，每条重新生成随机字段并重新签名。CLI 新增 `--passes N`（1–20，默认 1）与 `--pass-interval SECONDS`（默认 25 秒）；GUI 预演页可选择轮数与轮间冷却，确认框会明确显示总请求数、冷却合计与限流风险。
+- **失败即停与取消**：任何非 rewarded（含 HTTP 429、空 rewards、网络错误）立即停止全部后续轮次，不自动重试、不并发。GUI 多轮发送时提供“停止后续轮次”（当前一轮完成后停止）；关窗也会请求停止后续轮次。报告增加 `passes_requested`、`passes_completed`、`pass_interval_seconds`、`rate_limited`、`cancelled` 与逐项 `pass_index`；429 响应可记录截断的 `Retry-After`。
+- **抓包收尾可观测性**：`CaptureResult` 与 `complete` 事件增加 `drain_complete`、`drain_seconds`、`drain_force_closed`、`drain_graceful_closed`；GUI 诊断白名单与报告 JSON 包含这些聚合字段与重复发包聚合字段。
+- **GUI 环境变量门控 live 自测**新增可选 `HD2_BLUECOIN_GUI_LIVE_PASSES` / `HD2_BLUECOIN_GUI_LIVE_PASS_INTERVAL`，默认仍为 1 轮、25 秒冷却，供维护者验证多轮路径（普通用户不要设置）。
+
+### Fixed
+
+- **抓包后的 Error 56 连接中断**：`CaptureProxyServer.stop(grace=10)` 先关闭监听、停止接收新连接，让已接受的游戏 TLS 隧道在宽限期内继续双向转发；到期后不再直接硬切，而是让 relay 线程退出循环，向游戏与上游发送 TLS `close_notify` 并在限定时间内等待关闭；只有仍未结束的连接才硬关闭。收尾顺序仍是 hosts 验证干净 → 移除临时 CA → 停中继。
+  - 2026-12-30 源码实机 A（仅排空、到期硬切）：`drained=False waited=10.003s force_closed=2`；CUA 截图显示启动阶段 `Error: 7 / communicate with our server`。说明只等待、不优雅关 TLS 不够。
+  - 同日晚些时候源码实机 B（加入 `close_notify`）：`drained=False waited=11.379s graceful_closed=2 force_closed=0`，独立检查 hosts/CA/443/8080/capture state 干净；CUA 截图显示游戏进入飞船主界面、无 Error 弹窗。
+  - relay 的短超时 `recv` 现在把 `BlockingIOError` / `SSLWantReadError` / `SSLWantWriteError` 当作暂时唤醒；用真实 TLS 回环夹具连续压测 30 次转发通过，修复了改造中一度出现的零星丢响应。
+
+### Changed
+
+- 默认轮间冷却设为 **25 秒**（低于该值的显式配置会在 CLI/GUI 提示限流风险）；默认仍为单轮，向后兼容旧版观察到的单次 3 条路径。版本号升至 `0.3.0-rc.1`。
+- 离线测试增至 **111 项**：新增真实 TLS 排空/到期 close_notify 测试、重复轮次签名复用/冷却/429/取消/空奖励/边界测试、CLI 多轮计划与报告测试、GUI 模型解析与多轮结果/取消/无效设置测试。
+
+### Validation
+
+- **源码 live（作者自有测试号，用户明确授权）**：同一 token 文件跨多个独立 CLI 进程复用；2 轮（轮间 5 秒）6/6 条均 HTTP 200 / `SignatureValid` / rewarded；改用最终默认策略的 2 轮（默认 25 秒）6/6 条同样全部 rewarded（中间活动数量由服务器返回，见 evidence §7）。
+- **频率上限探测（顺序请求）**：两个独立周期都在 **9 条成功请求后，下一条收到 HTTP 429**；429 无 body/无 `Retry-After`，`HashStatus: SignatureValid` 但状态码非 200，因此 `accepted=false, rewarded=false`，程序立即停止且未重试。停止并空闲约 **69–75 秒**后，下一条单请求恢复 200。详见 [docs/evidence.md](docs/evidence.md) §7。
+- 以上为自有测试号、当前时间窗口内的观测；服务端精确算法/其他账号/长期行为未知。
+
+### Limits
+
+- 仅自动测试了顺序请求与并发为 0 的路径；未实现并发、无限重试或自动重试 429。精确的限流窗口非公开协议，不能视为永久上限；服务端可能调整。
+- GUI 多轮路径的离线/mock 测试与源码 live 通过；冻结 GUI 多轮及最终便携包校验值见 evidence §7 的最终记录。仍未做真实鼠标点击、手工确认对话框点击、无 Python 干净 VM 或代码签名/Release。
+
 ## 0.2.0-rc.1 — 2026-12-30
 
 ### Validation / promotion

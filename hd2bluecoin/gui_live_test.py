@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any
 
 from . import __version__, gui_model as gm
-from .client import KNOWN_ACTIVITIES
+from .client import DEFAULT_PASS_INTERVAL_SECONDS, KNOWN_ACTIVITIES
 
 
 class LiveTestController:
@@ -39,6 +39,12 @@ class LiveTestController:
         gate_env = os.environ.get("HD2_BLUECOIN_GUI_LIVE_GATE_FILE")
         self.gate_path = Path(gate_env) if gate_env else self.status_path.with_name(self.status_path.name + ".go")
         self.timeout = float(os.environ.get("HD2_BLUECOIN_GUI_LIVE_TIMEOUT", "420"))
+        self.live_passes, self.live_pass_interval = gm.parse_send_plan(
+            os.environ.get("HD2_BLUECOIN_GUI_LIVE_PASSES", "1"),
+            os.environ.get(
+                "HD2_BLUECOIN_GUI_LIVE_PASS_INTERVAL", f"{DEFAULT_PASS_INTERVAL_SECONDS:g}"
+            ),
+        )
         self.started_at = time.monotonic()
         self.started = False
         self.armed_notified = False
@@ -170,7 +176,11 @@ class LiveTestController:
                     "token_sha8": app.token_sha8,
                     "keyblock_bytes": len(app.keyblock or b""),
                     "known_activities": list(KNOWN_ACTIVITIES),
+                    "passes_requested": self.live_passes,
+                    "pass_interval_seconds": self.live_pass_interval,
                 }
+                app.passes_var.set(str(self.live_passes))
+                app.pass_interval_var.set(f"{self.live_pass_interval:g}")
                 self._write(
                     "preview_ready", token_sha8=self.token_sha8,
                     capture_outcome=self.capture_outcome, keyblock_bytes=len(app.keyblock or b""),

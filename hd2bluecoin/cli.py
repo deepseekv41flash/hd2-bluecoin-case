@@ -9,17 +9,19 @@ import sys
 from pathlib import Path
 
 from . import __version__
-from .capture import CaptureError, capture_token, cleanup_stale_capture, write_token_file
+from .capture import CaptureError, DEFAULT_DRAIN_SECONDS, capture_token, cleanup_stale_capture, write_token_file
 from .certs import CertificateError
 from .client import (
     DEFAULT_DELAY_SECONDS,
+    DEFAULT_PASS_INTERVAL_SECONDS,
     HOST,
     KNOWN_ACTIVITIES,
     LEGACY_KEY_ID,
     LEGACY_UA,
+    MAX_PASSES,
     ClientError,
     read_session_token,
-    redeem,
+    redeem_passes,
     token_sha8,
     validate_run_inputs,
 )
@@ -44,10 +46,11 @@ def build_parser() -> argparse.ArgumentParser:
     sub = ap.add_subparsers(dest="command", required=True)
     p = sub.add_parser(
         "redeem",
-        help="send one pass over the three known reward activities (dry-run unless --confirm-send)",
+        help="send one or more bounded passes over the three known reward activities (dry-run unless --confirm-send)",
         description=(
-            "One sequential pass: at most one signed POST per known activity ID. "
-            "No retry, no infinite loop, no Mission/end. Dry-run is the default."
+            "Sequential passes using the same captured session token. Each pass sends at most one signed POST "
+            "per known activity ID. --passes requests up to 20 passes; stop on the first failure, empty rewards "
+            "or HTTP 429. No retry, no concurrency, no Mission/end. Dry-run is the default."
         ),
     )
     p.add_argument("--token-file", required=True, help="private file containing only the current session UUID")
@@ -59,7 +62,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--out", help="optional path for the sanitized JSON run report; keep it outside the repo")
     p.add_argument("--timeout", type=float, default=20.0, help="per-request timeout seconds (default 20)")
     p.add_argument("--delay", type=float, default=DEFAULT_DELAY_SECONDS, help="pause between rewarded requests (default 0.75s)")
-    p.add_argument("--confirm-send", action="store_true", help="actually send up to three POST requests")
+    p.add_argument("--passes", type=int, default=1, help=f"number of sequential passes with the same token (1..{MAX_PASSES}, default 1)")
+    p.add_argument(
+        "--pass-interval", type=float, default=DEFAULT_PASS_INTERVAL_SECONDS,
+        help="pause after a fully rewarded pass before the next pass (0..300s, default 25s)",
+    )
+    p.add_argument("--confirm-send", action="store_true", help="actually send the explicitly requested passes")
     p.add_argument("--json", action="store_true", help="print machine-readable sanitized JSON")
 
     cap = sub.add_parser(
@@ -120,19 +128,31 @@ def _print_plan(plan: dict) -> None:
     print(f"UA         : {plan['ua']}")
     print(f"keyblock   : {plan['keyblock_bytes']} bytes loaded (value not displayed)")
     print(f"activities : {len(plan['activities'])} -> " + ", ".join(str(x) for x in plan["activities"]))
+    print(
+        f"passes     : {plan['passes_requested']} sequential; "
+        f"cooldown between rewarded passes: {plan['pass_interval_seconds']:g}s"
+    )
     for index, activity_id in enumerate(plan["activities"], 1):
         print(f"  [{index}] POST {plan['path']}  activityId32={activity_id}")
-    print(f"One pass will send at most {len(plan['activities'])} requests, sequentially, stopping on first failure or empty rewards.")
-    print("DRY-RUN: nothing was sent. Add --confirm-send to perform this one pass.")
+    print(
+        f"This plan will send at most {plan['max_requests']} requests sequentially across "
+        f"{plan['passes_requested']} pass(es), stopping on first failure, empty rewards or HTTP 429."
+    )
+    print("DRY-RUN: nothing was sent. Add --confirm-send to perform this plan.")
 
 
 def _print_report(report: dict) -> None:
     print(f"host/path  : {report['method']} https://{report['host']}{report['path']}")
     print(f"token      : {report['token_masked']}")
+    print(
+        f"passes     : {report.get('passes_completed', 1 if report.get('ok') else 0)}/"
+        f"{report.get('passes_requested', 1)} completed"
+    )
     print(f"requests   : {report['requests_sent']}/{report['activity_total']} sent")
     for index, item in enumerate(report["activities"], 1):
+        pass_tag = f" pass={item.get('pass_index')}" if report.get("passes_requested", 1) > 1 else ""
         line = (
-            f"[{index}] activityId32={item['activity_id']} status={item['status']} "
+            f"[{index}]{pass_tag} activityId32={item['activity_id']} status={item['status']} "
             f"HashStatus={item['hash_status']} accepted={item['accepted']} rewarded={item['rewarded']}"
         )
         print(line)
@@ -143,6 +163,10 @@ def _print_report(report: dict) -> None:
             print(f"    network_error: {item['network_error']}")
         if item.get("error_fields"):
             print(f"    error_fields: {item['error_fields']}")
+        if item.get("retry_after"):
+            print(f"    retry_after: {item['retry_after']}")
+    if report.get("rate_limited"):
+        print("rate_limit : HTTP 429 observed; stopped immediately without retry")
     if report["stopped_reason"]:
         print(f"stopped    : {report['stopped_reason']} (no retry or further requests)")
     print(f"result     : ok={report['ok']}")
@@ -155,6 +179,7 @@ def _cmd_redeem(args) -> int:
         validate_run_inputs(
             token=token, ua=args.ua, key_id=args.key_id, keyblock=keyblock,
             activities=KNOWN_ACTIVITIES, timeout=args.timeout, delay=args.delay,
+            passes=args.passes, pass_interval=args.pass_interval,
         )
     except (OSError, ClientError, KeyblockError, SigningError) as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -171,7 +196,9 @@ def _cmd_redeem(args) -> int:
             "ua": args.ua,
             "keyblock_bytes": len(keyblock),
             "activities": list(KNOWN_ACTIVITIES),
-            "max_requests": len(KNOWN_ACTIVITIES),
+            "passes_requested": args.passes,
+            "pass_interval_seconds": float(args.pass_interval),
+            "max_requests": len(KNOWN_ACTIVITIES) * args.passes,
         }
         if args.json:
             print(json.dumps(plan, ensure_ascii=False, indent=2))
@@ -180,14 +207,29 @@ def _cmd_redeem(args) -> int:
         return 0
 
     if not args.json:
-        print(
-            "Sending one sequential pass now: at most three signed ActivityV2 POSTs, no retry; "
-            "stops at first non-rewarded result.",
-            flush=True,
-        )
-    report = redeem(
+        if args.passes == 1:
+            intro = (
+                "Sending one sequential pass now: at most three signed ActivityV2 POSTs, no retry; "
+                "stops at first non-rewarded result."
+            )
+        else:
+            intro = (
+                f"Sending {args.passes} sequential passes with the same session token: at most "
+                f"{len(KNOWN_ACTIVITIES) * args.passes} signed ActivityV2 POSTs; "
+                f"{args.pass_interval:g}s cooldown after each fully rewarded pass; "
+                "stops on the first failure, empty rewards or HTTP 429; no retry."
+            )
+        print(intro, flush=True)
+        if args.passes > 1 and args.pass_interval < DEFAULT_PASS_INTERVAL_SECONDS:
+            print(
+                f"warning: pass cooldown {args.pass_interval:g}s is below the measured-safe default "
+                f"{DEFAULT_PASS_INTERVAL_SECONDS:g}s; HTTP 429 is more likely. A 429 stops the run immediately.",
+                flush=True,
+            )
+    report = redeem_passes(
         token=token, keyblock=keyblock, ua=args.ua, key_id=args.key_id,
         timeout=args.timeout, delay=args.delay,
+        passes=args.passes, pass_interval=args.pass_interval,
     )
     out_fp = None
     if args.out:
@@ -201,7 +243,10 @@ def _cmd_redeem(args) -> int:
         _print_report(report)
         if out_fp:
             print(f"sanitized report: {out_fp}")
-        print("One pass finished; this program will not retry or continue.")
+        if args.passes == 1:
+            print("One pass finished; this program will not retry or continue.")
+        else:
+            print("Requested passes finished; this program will not retry or continue.")
     return 0 if report["ok"] else 1
 
 
@@ -224,12 +269,14 @@ def _cmd_capture(args) -> int:
         f"sha8={token_sha8(token)}, length=36"
     )
     print(
-        "[capture] Note: the relay closed connections the running game was holding. "
-        "hosts and CA trust are already restored; if the game shows a transient network error "
-        "(e.g. Error 56), click Retry/wait a moment; such errors can also be occasional upstream faults."
+        "[capture] Note: after hosts and CA trust were restored, the relay closed its listener and "
+        f"drained existing game connections for up to {DEFAULT_DRAIN_SECONDS:g}s before stopping. "
+        "If the game still shows a transient network error (e.g. Error 56), wait/retry; "
+        "such errors can also be occasional upstream faults."
     )
     print("[capture] Next (optional, real reward requests):")
     print(f'  python -m hd2bluecoin redeem --token-file "{saved}" --confirm-send')
+    print(f'  python -m hd2bluecoin redeem --token-file "{saved}" --passes 5 --confirm-send')
     return 0
 
 

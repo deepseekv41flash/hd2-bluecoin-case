@@ -4,13 +4,41 @@
 >
 > **仓库**：<https://github.com/deepseekv41flash/hd2-bluecoin-case>，默认分支 `main`，PUBLIC，`GPL-3.0-only`
 >
-> **功能基线提交**：`fb54720b100205a5702f3a04366d382d1b8b3fd0`（`feat: promote to 0.2.0-rc.1 after live validation`）；本交接档在该提交之后补记实机与构建出处
+> **前基线提交**：`fb54720b100205a5702f3a04366d382d1b8b3fd0`（`0.2.0-rc.1`）；当前 `0.3.0-rc.1` 的功能/构建提交以 `git log` 为准
 >
-> **版本与形态**：`0.2.0-rc.1`，Python 3.11+ / Windows CLI + Tkinter/ttk 单窗口 GUI + PyInstaller onedir 便携包（本地构建）。**2026-12-30 已在自有测试号上完成冻结 CLI 与冻结 GUI 的受控实机；尚未代码签名、尚未发布 GitHub Release、尚无自动更新**
+> **版本与形态**：`0.3.0-rc.1`，Python 3.11+ / Windows CLI + Tkinter/ttk 单窗口 GUI + PyInstaller onedir 便携包（本地构建）。**2026-12-30 已在自有测试号上完成源码 live：TLS 优雅收尾修复抓包后断连、同一抓包多轮重复发包、顺序限流探测；冻结构建结果见下方最新交接与 evidence §7。尚未代码签名、尚未发布 GitHub Release、尚无自动更新**
 
 这份文档给下一会话或下一位维护者直接接手用。聊天记录不是前提；先读本文，再按需查 [README](../README.md)、[SECURITY](../SECURITY.md)、[evidence](evidence.md)、[CHANGELOG](../CHANGELOG.md) 和源码。
 
-## 0. 接手摘要
+## 0.3.0-rc.1 最新交接（2026-12-30，优先阅读）
+
+> 以下 §0–§10 保留为 0.2.0-rc.1 基线记录；与本段冲突时以本段和 `docs/evidence.md` §7 为准。
+
+### 本版已完成
+
+- **Error 56 修复**：`hd2bluecoin/proxy.py` 的 `CaptureProxyServer.stop(grace=...)` 先关 listener、让已接受隧道在宽限期继续双向转发；到期后让 relay 线程退出，再对 client/upstream 发 TLS `close_notify`（`_graceful_tls_shutdown`，有界等待），最后才硬关残留 sockets。`capture.py` 用 `DEFAULT_DRAIN_SECONDS=10`，记录 `drain_complete/drain_seconds/drain_force_closed/drain_graceful_closed` 并从日志输出；`CaptureResult`/`complete` 事件已带这些聚合字段。清理顺序仍是 **hosts 验证干净 → 移除 CA → 排空/停止中继**。
+- **实机对照**：只排空、到期硬切 → `waited=10.003s force_closed=2`，CUA 看到启动阶段 `Error: 7`；加入 close_notify → `waited=11.379s graceful_closed=2 force_closed=0`，CUA 看到正常飞船主界面。细节/限制见 evidence §7.2。
+- **同一抓包重复发包**：`client.redeem_passes()`；`MAX_PASSES=20`、`DEFAULT_PASS_INTERVAL_SECONDS=25`。CLI `redeem --passes N [--pass-interval S]`（默认 1 轮/25s）；GUI 预演页 Spinbox 供 1–20 轮与 0–300s 冷却，确认框显示总请求数/冷却合计/低冷却风险；多轮发送中可“停止后续轮次”，关窗也会请求停止；当前一轮完成即止。每轮 3 活动顺序执行、每条重新随机并签名、同一 token 复用；首个非 200/非 SignatureValid/空 rewards/网络错/HTTP 429 立刻停止全部后续轮次，无自动重试、无并发。
+- **报告/GUI 模型**：`redeem_passes` 报告新增 `passes_requested, passes_completed, pass_interval_seconds, rate_limited, cancelled` 与逐项 `pass_index`；`send_activity` 记录截断的 `retry_after`。`gui_model.parse_send_plan()` 校验输入；429 有专门提示与摘要；`sanitize_report`/诊断白名单覆盖新聚合字段但仍丢弃签名/请求字段/token。
+- **限流实测（自有测试号，顺序请求）**：两个独立周期均为连续 **9 条成功**后下一条 HTTP 429；429 空 body、无 Retry-After，仍带 `HashStatus: SignatureValid`，但因状态非 200 判 `accepted=false`。空闲约 **69–75 秒**后单请求恢复 200。默认冷却改为 25 秒并加低于默认的风险提示；429 当前运行立即停、不重试。精确窗口/并发行为未测。详见 evidence §7.4。
+- **relay 稳定性修复**：改造中加入短 `recv` 超时后发现 `BlockingIOError` 偶发未被捕获导致真实回环测试丢响应；把 `BlockingIOError/SSLWantReadError/SSLWantWriteError` 视为暂时唤醒，30 次真实 TLS 循环 30/30 通过。`RELAY_POLL_SECONDS=0.5`、`TLS_CLOSE_NOTIFY_TIMEOUT=0.75`、`GRACEFUL_STOP_WAIT_SECONDS=2.5`。
+- **测试**：111 项离线 unittest 通过（0.2.0 的 95 + 16 项新增：TLS 排空/close_notify、重复轮次/429/取消/校验、GUI 模型与多轮流程等）；`compileall` 通过。`_dispose_root` 的线程等待/gc 保护不可删。
+- **文档/版本**：`0.3.0-rc.1`；README / SECURITY / evidence §7 / CHANGELOG / PORTABLE_README 已同步。最终便携构建与冻结 live 记录见本段末与 evidence §7.5。
+
+### 维护要点
+
+- 不要退回 `stop` 到期直接 `shutdown(SHUT_RDWR)`；游戏会把硬断 TLS 显示成 Error 56/7。宽限期结束前的 `_stop` 触发只让 relay 循环退出，真正发 `close_notify` 在 `_handle_client`/`_graceful_tls_shutdown`。
+- 不要为修 relay 丢响应把 `BlockingIOError`/`SSLWant*` 从 recv 的暂时唤醒列表删除；同时保留现有 `scan` 只在 `client_to_upstream` 明文侧进行、不落正文。
+- 发包默认值由实测决定：默认 1 轮；多轮默认 25 秒冷却。CLI 允许显式 0 冷却（为探测/高级用户）但会打印 429 风险；GUI 低于 25 秒在确认框警告。服务端若调整限流，需重测后再改默认，不能承诺永久。
+- 研究仓仍无 429 阈值证据；`THIRDPARTY...md` 第 196 行只提到 `rewards:[]` 是第三方识别限流的方式。本轮数据仅写在本仓 evidence §7。
+- 私有 live 目录（仓外，不提交）含截图、日志、原始/聚合报告与 probe 脚本；公开记录只留聚合。token 文件在收尾时删除。
+
+### 下一步
+
+- 用最终冻结 ZIP 再跑 `--version`、多轮 dry-run/确认路径与 GUI 自测（可设 `HD2_BLUECOIN_GUI_LIVE_PASSES` 指定多轮）后记录哈希与结果；之后才考虑 tag/Release/签名。
+- 若继续研究限流，应先取得新授权边界并加入更长冷却/并发对照；不要通过重复撞 429 来自动重试。
+
+## 0. 接手摘要（0.2.0-rc.1 历史基线）
 
 - **已经完成什么**：
   - 0.1.0 的内置抓包与三活动一次性 `redeem` CLI 内核（0.1.0 实机记录在 evidence §4）。

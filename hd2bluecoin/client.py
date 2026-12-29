@@ -1,8 +1,9 @@
-"""One-pass ActivityV2 reward client for the legacy request-signing profile.
+"""Sequential ActivityV2 reward client for the legacy request-signing profile.
 
 This is the product-style application case built on the signing primitives
-from https://github.com/deepseekv41flash/hd2-signature-lab (MIT). It sends at
-most one request per configured activity in a single sequential pass.
+from https://github.com/deepseekv41flash/hd2-signature-lab (MIT). A pass sends
+at most one request per configured activity; callers may explicitly request a
+bounded number of sequential passes with the same session token.
 """
 
 from __future__ import annotations
@@ -34,6 +35,8 @@ LEGACY_KEY_ID = "t8w6"
 # the 2026-12-13 test-account run. The client performs one pass over these.
 KNOWN_ACTIVITIES: tuple[int, ...] = (2140130854, 170839374, 1967761220)
 DEFAULT_DELAY_SECONDS = 0.75
+MAX_PASSES = 20
+DEFAULT_PASS_INTERVAL_SECONDS = 25.0
 
 UUID_RE = re.compile(
     r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
@@ -115,6 +118,8 @@ def validate_run_inputs(
     activities: tuple[int, ...] | list[int],
     timeout: float,
     delay: float,
+    passes: int = 1,
+    pass_interval: float = DEFAULT_PASS_INTERVAL_SECONDS,
 ) -> None:
     _validate_headers(token=token, ua=ua, key_id=key_id)
     if not isinstance(keyblock, (bytes, bytearray)) or len(keyblock) != KEYBLOCK_SIZE:
@@ -127,6 +132,13 @@ def validate_run_inputs(
         raise ClientError("timeout must be greater than 0 and at most 120 seconds")
     if not isinstance(delay, (int, float)) or isinstance(delay, bool) or not (0 <= float(delay) <= 30.0):
         raise ClientError("delay must be between 0 and 30 seconds")
+    if not isinstance(passes, int) or isinstance(passes, bool) or not (1 <= passes <= MAX_PASSES):
+        raise ClientError(f"passes must be an integer between 1 and {MAX_PASSES}")
+    if (
+        not isinstance(pass_interval, (int, float)) or isinstance(pass_interval, bool)
+        or not (0 <= float(pass_interval) <= 300.0)
+    ):
+        raise ClientError("pass interval must be between 0 and 300 seconds")
 
 
 def build_activity_payload(
@@ -305,6 +317,11 @@ def send_activity(
         if key.lower() == "hashstatus":
             hash_status = str(value)[:80]
             break
+    retry_after: str | None = None
+    for key, value in response_headers.items():
+        if key.lower() == "retry-after":
+            retry_after = str(value)[:80]
+            break
     accepted = status == 200 and hash_status == "SignatureValid"
     rewards: list[dict[str, int]] = []
     if accepted:
@@ -328,6 +345,7 @@ def send_activity(
         "response_sha256": hashlib.sha256(decoded).hexdigest() if decoded else None,
         "elapsed_seconds": round(time.monotonic() - started, 3),
         "network_error": network_error,
+        "retry_after": retry_after,
     }
     if status is not None and status != 200:
         result["error_fields"] = _safe_error_fields(decoded, redact=token)
@@ -381,4 +399,92 @@ def redeem(
         "requests_sent": len(results),
         "activities": results,
         "stopped_reason": stopped_reason,
+    }
+
+
+def redeem_passes(
+    *,
+    token: str,
+    keyblock: bytes,
+    ua: str = LEGACY_UA,
+    key_id: str = LEGACY_KEY_ID,
+    activities: tuple[int, ...] | list[int] = KNOWN_ACTIVITIES,
+    timeout: float = 20.0,
+    delay: float = DEFAULT_DELAY_SECONDS,
+    passes: int = 1,
+    pass_interval: float = DEFAULT_PASS_INTERVAL_SECONDS,
+    opener=None,
+    sleep=time.sleep,
+    cancel_event=None,
+) -> dict:
+    """Run an explicitly requested, bounded number of sequential passes.
+
+    The same session token is reused for every pass; every request still gets
+    fresh random fields and a fresh signature.  A failed/empty-reward/HTTP 429
+    request stops the whole run immediately and is never retried.  Cancellation
+    is cooperative: it prevents a new pass and can interrupt the cooldown, but
+    lets an in-flight pass finish.
+    """
+    activities = tuple(activities)
+    validate_run_inputs(
+        token=token, ua=ua, key_id=key_id, keyblock=keyblock,
+        activities=activities, timeout=timeout, delay=delay,
+        passes=passes, pass_interval=pass_interval,
+    )
+    if opener is None:
+        opener = _make_default_opener()
+    results: list[dict] = []
+    completed = 0
+    stopped_reason: str | None = None
+    cancelled = False
+    for pass_index in range(1, passes + 1):
+        if cancel_event is not None and cancel_event.is_set():
+            cancelled = True
+            stopped_reason = "cancelled"
+            break
+        report = redeem(
+            token=token, keyblock=keyblock, ua=ua, key_id=key_id,
+            activities=activities, timeout=timeout, delay=delay,
+            opener=opener, sleep=sleep,
+        )
+        for item in report["activities"]:
+            tagged = dict(item)
+            tagged["pass_index"] = pass_index
+            results.append(tagged)
+        if not report["ok"]:
+            stopped_reason = report.get("stopped_reason") or "not_accepted"
+            break
+        completed += 1
+        if pass_index < passes:
+            if cancel_event is not None:
+                if cancel_event.wait(float(pass_interval)):
+                    cancelled = True
+                    stopped_reason = "cancelled"
+                    break
+            elif pass_interval:
+                sleep(pass_interval)
+    rate_limited = any(item.get("status") == 429 for item in results)
+    ok = (
+        completed == passes and stopped_reason is None
+        and len(results) == len(activities) * passes
+        and all(item.get("rewarded") for item in results)
+    )
+    return {
+        "ok": ok,
+        "host": HOST,
+        "path": ACTIVITY_PATH,
+        "method": "POST",
+        "token_masked": f"<session UUID, 36 chars, sha8={token_sha8(token)}>",
+        "key_id": key_id,
+        "ua_sha256": hashlib.sha256(ua.encode("latin-1")).hexdigest(),
+        "keyblock_bytes": len(keyblock),
+        "activity_total": len(activities) * passes,
+        "requests_sent": len(results),
+        "activities": results,
+        "stopped_reason": stopped_reason,
+        "passes_requested": passes,
+        "passes_completed": completed,
+        "pass_interval_seconds": float(pass_interval),
+        "rate_limited": rate_limited,
+        "cancelled": cancelled,
     }

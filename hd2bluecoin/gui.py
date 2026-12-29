@@ -24,8 +24,8 @@ from .capture import (
     cleanup_stale_capture, token_sha8,
 )
 from .client import (
-    DEFAULT_DELAY_SECONDS, KNOWN_ACTIVITIES, LEGACY_KEY_ID, LEGACY_UA,
-    redeem, validate_run_inputs,
+    DEFAULT_DELAY_SECONDS, DEFAULT_PASS_INTERVAL_SECONDS, KNOWN_ACTIVITIES,
+    LEGACY_KEY_ID, LEGACY_UA, MAX_PASSES, redeem_passes, validate_run_inputs,
 )
 
 CAPTURE_TIMEOUT = 180.0
@@ -93,6 +93,12 @@ class BlueCoinApp:
         self.keyblock: bytes | None = None
         self.exe_path: str | None = None
         self.report: dict | None = None
+        self.passes_var = tk.StringVar(master=root, value="1")
+        self.pass_interval_var = tk.StringVar(
+            master=root, value=f"{DEFAULT_PASS_INTERVAL_SECONDS:g}"
+        )
+        self.send_passes_requested: int | None = None
+        self.send_cancel_event: threading.Event | None = None
         self.events: list[CaptureEvent] = []
         self.diag_lines: list[str] = []
         self.cancel_event: threading.Event | None = None
@@ -171,8 +177,8 @@ class BlueCoinApp:
     def _build_layout(self) -> None:
         self.root.title("HD2 BlueCoin Case")
         self.root.configure(bg=COLORS["bg"])
-        self.root.geometry("960x790")
-        self.root.minsize(880, 660)
+        self.root.geometry("960x830")
+        self.root.minsize(880, 700)
         outer = tk.Frame(self.root, bg=COLORS["bg"])
         outer.pack(fill="both", expand=True, padx=24, pady=18)
         outer.columnconfigure(0, weight=1)
@@ -328,25 +334,48 @@ class BlueCoinApp:
                 COLORS["success"],
             )
         elif phase == "sending":
-            self._set_status(
-                "正在发送一次（最多 3 条）…",
-                "不重试、不循环、不并发。请等待结果，不要关闭窗口。",
-                COLORS["accent"],
-            )
+            passes = self.send_passes_requested or 1
+            if passes > 1:
+                self._set_status(
+                    f"正在连续发送（最多 {passes} 轮 / {passes * len(KNOWN_ACTIVITIES)} 条）…",
+                    "同一会话复用；每轮成功后按设定冷却再继续。任何失败、空奖励或 HTTP 429 会立即停止；"
+                    "不重试、不并发。可点“停止后续轮次”。",
+                    COLORS["accent"],
+                )
+            else:
+                self._set_status(
+                    "正在发送一次（最多 3 条）…",
+                    "不重试、不循环、不并发。请等待结果，不要关闭窗口。",
+                    COLORS["accent"],
+                )
         elif phase == "result":
             report = self.report or {}
             sent = report.get("requests_sent", 0)
             total = report.get("activity_total", len(KNOWN_ACTIVITIES))
-            if report.get("ok"):
+            requested = report.get("passes_requested", 1) or 1
+            completed = report.get("passes_completed", 1 if report.get("ok") else 0) or 0
+            if report.get("cancelled"):
                 self._set_status(
-                    "已完成：三条请求均被接受并返回奖励",
-                    f"已发送 {sent}/{total} 条，未重试。逐项结果见下方。",
+                    "已停止：后续轮次未发送",
+                    f"完成 {completed}/{requested} 轮，共发送 {sent} 条；未重试。逐项结果见下方。",
+                    COLORS["warning"],
+                )
+            elif report.get("rate_limited"):
+                self._set_status(
+                    "已停止：服务器返回 HTTP 429 限流",
+                    f"完成 {completed}/{requested} 轮，共发送 {sent}/{total} 条；已立即停止，未重试。",
+                    COLORS["danger"],
+                )
+            elif report.get("ok"):
+                self._set_status(
+                    "已完成：计划的所有轮次均被接受并返回奖励" if requested > 1 else "已完成：三条请求均被接受并返回奖励",
+                    f"完成 {completed}/{requested} 轮，共 {sent}/{total} 条，未重试。逐项结果见下方。",
                     COLORS["success"],
                 )
             else:
                 self._set_status(
                     "已停止：没有继续发送剩余活动",
-                    f"已发送 {sent}/{total} 条，未重试。原因与后续动作见下方。",
+                    f"完成 {completed}/{requested} 轮，已发送 {sent}/{total} 条，未重试。原因与后续动作见下方。",
                     COLORS["warning"],
                 )
         elif phase == "cleanup":
@@ -497,9 +526,9 @@ class BlueCoinApp:
                   fg=COLORS["muted"])
 
     def _build_preview(self) -> None:
-        self._add("本次预演（不会联网）", size=14, bold=True, pady=(2, 8))
+        self._add("本次预演与连续发送设置", size=14, bold=True, pady=(2, 8))
         card, inner = self._card()
-        card.pack(fill="x", pady=(0, 10))
+        card.pack(fill="x", pady=(0, 8))
         self._add(f"会话：已获取 · 长度 36 · sha8={self.token_sha8 or '—'}", size=10,
                   bg=COLORS["card"], parent=inner, pady=(0, 4))
         self._add("目标：POST https://api.live.prod.thehelldiversgame.com/api/Operation/Mission/ActivityV2",
@@ -507,55 +536,115 @@ class BlueCoinApp:
         self._add("签名材料：512 字节 · 已从本机游戏 exe 读取（内容不显示）", size=10,
                   bg=COLORS["card"], parent=inner, pady=(0, 0))
         order = " → ".join(str(activity_id) for activity_id in KNOWN_ACTIVITIES)
-        self._add(f"发送顺序（最多 3 条）：{order}", size=11, bold=True, pady=(0, 6))
+        self._add(f"发送顺序（每轮最多 3 条）：{order}", size=11, bold=True, pady=(0, 4))
+        plan_card, plan_inner = self._card()
+        plan_card.pack(fill="x", pady=(0, 8))
+        self._add("同一会话连续发送（可选）", size=10, bold=True, fg=COLORS["accent"],
+                  bg=COLORS["card"], parent=plan_inner, pady=(0, 3))
+        plan_row = tk.Frame(plan_inner, bg=COLORS["card"])
+        plan_row.pack(fill="x", pady=(0, 3))
+        tk.Label(plan_row, text="轮数（1–20）", font=(FONT, 10), fg=COLORS["text"],
+                 bg=COLORS["card"]).pack(side="left")
+        self.passes_spin = tk.Spinbox(
+            plan_row, from_=1, to=MAX_PASSES, textvariable=self.passes_var, width=5,
+            font=(FONT, 10), justify="left", relief="solid", bd=1,
+        )
+        self.passes_spin.pack(side="left", padx=(6, 18))
+        tk.Label(plan_row, text="轮间冷却 / 秒（0–300）", font=(FONT, 10), fg=COLORS["text"],
+                 bg=COLORS["card"]).pack(side="left")
+        self.interval_spin = tk.Spinbox(
+            plan_row, from_=0, to=300, textvariable=self.pass_interval_var, width=6,
+            font=(FONT, 10), justify="left", relief="solid", bd=1,
+        )
+        self.interval_spin.pack(side="left", padx=(6, 12))
+        self._add(
+            f"默认 1 轮（与旧版单次发送相同）；多轮默认冷却 {DEFAULT_PASS_INTERVAL_SECONDS:g} 秒。"
+            "实测短时连续 9 条成功后，下一条会 HTTP 429。多轮复用本次会话（不重新抓取、token 仍只在内存），"
+            "每条请求重新生成随机字段并重新签名。",
+            size=9, fg=COLORS["muted"], bg=COLORS["card"], parent=plan_inner, pady=(0, 0), wraplength=820,
+        )
         rules = (
-            "• 每条活动只发送一次；遇到首个失败或空奖励立即停止\n"
-            "• 不重试、不循环、不并发；不会发送 /Mission/end\n"
-            "• 只有 HTTP 200 且 HashStatus: SignatureValid 且返回 rewards 才继续下一条\n"
-            "• 奖励由服务器决定；不保证数量、是否可领或未来仍可用\n"
-            "• 只显示 mixId × amount，不显示奖励名称"
+            "• 每轮按上述顺序发送；只有 HTTP 200、HashStatus: SignatureValid 且 rewards 非空才继续下一条\n"
+            "• 成功一轮后才等待轮间冷却；低于默认冷却会提示限流风险，首个失败、空奖励或 HTTP 429 立即停止全部后续轮次\n"
+            "• 不自动重试、不并发、不会发送 /Mission/end；轮内请求间隔约 0.75 秒\n"
+            "• 奖励由服务器决定；复用会话不保证可重复领取。只显示 mixId × amount"
         )
         rules_card, rules_inner = self._card()
-        rules_card.pack(fill="x", pady=(8, 10))
+        rules_card.pack(fill="x", pady=(0, 8))
         self._add(rules, size=10, bg=COLORS["card"], parent=rules_inner, pady=(0, 0))
         row = self._button_row()
-        self._primary(row, "确认发送一次（最多 3 条）", self._confirm_and_send)
+        self._primary(row, "确认发送（按上方轮数）", self._confirm_and_send)
         self._secondary(row, "不发送，结束并清除会话", self._reset_to_start, left=10)
-        self._add("点击后还会弹出一次确认；确认前不会联网。", size=9, fg=COLORS["muted"], pady=(2, 0))
+        self._add("点击后还会弹出一次确认；确认前不会联网。发送中可停止后续轮次。", size=9, fg=COLORS["muted"], pady=(2, 0))
 
     def _build_sending(self) -> None:
-        self._add("正在按顺序发送，当前步骤最多 3 条…", size=13, bold=True, pady=(8, 6))
-        self._add("每条请求都会重新生成随机字段并重新签名；只保留响应中的 mixId 与 amount。", size=10,
-                  fg=COLORS["muted"], pady=(0, 4))
-        self._add("单条超时约 20 秒，成功之间间隔约 0.75 秒。请勿关闭窗口或断开网络。", size=10,
-                  fg=COLORS["muted"])
+        passes = self.send_passes_requested or 1
+        if passes > 1:
+            self._add(f"正在连续发送，最多 {passes} 轮（{passes * len(KNOWN_ACTIVITIES)} 条）…", size=13, bold=True, pady=(8, 6))
+            self._add("同一 token 复用；每轮内部和轮间按设定等待。遇到首个失败、空奖励或 HTTP 429 会立即停止。",
+                      size=10, fg=COLORS["muted"], pady=(0, 4))
+            self._add("每条请求都会重新生成随机字段并重新签名；只保留响应中的 mixId 与 amount。",
+                      size=10, fg=COLORS["muted"])
+            row = self._button_row()
+            stop = ttk.Button(
+                row, text="停止后续轮次", style="Secondary.TButton", command=self._cancel_sending,
+            )
+            stop.pack(side="left")
+            self._body_refs["stop_send_btn"] = stop
+            self._add("停止不会中断已开始的当前轮；当前一轮结束后不再开始下一轮，也不会重试。",
+                      size=9, fg=COLORS["muted"], pady=(2, 0))
+        else:
+            self._add("正在按顺序发送，当前步骤最多 3 条…", size=13, bold=True, pady=(8, 6))
+            self._add("每条请求都会重新生成随机字段并重新签名；只保留响应中的 mixId 与 amount。", size=10,
+                      fg=COLORS["muted"], pady=(0, 4))
+            self._add("单条超时约 20 秒，成功之间间隔约 0.75 秒。请勿关闭窗口或断开网络。", size=10,
+                      fg=COLORS["muted"])
 
     def _build_result(self) -> None:
         report = self.report or {}
+        requested = int(report.get("passes_requested", 1) or 1)
+        completed = int(report.get("passes_completed", 1 if report.get("ok") else 0) or 0)
         sent = report.get("requests_sent", 0)
-        total = report.get("activity_total", len(KNOWN_ACTIVITIES))
-        self._add(f"本次发送 {sent}/{total} 条 · 未重试", size=13, bold=True, pady=(2, 8))
+        total = report.get("activity_total", len(KNOWN_ACTIVITIES) * requested)
+        if report.get("cancelled"):
+            heading = f"已停止：完成 {completed}/{requested} 轮 · 已发送 {sent} 条 · 未重试"
+        elif report.get("ok"):
+            heading = f"发送完成：{completed}/{requested} 轮 · 共 {sent} 条 · 未重试"
+        else:
+            heading = f"已停止：完成 {completed}/{requested} 轮 · 已发送 {sent}/{total} 条 · 未重试"
+        self._add(heading, size=13, bold=True, pady=(2, 8))
+        rows = [item for item in (report.get("activities") or []) if isinstance(item, dict)]
+        if not report.get("ok") and not report.get("cancelled") and rows:
+            last = rows[-1]
+            pass_idx = int(last.get("pass_index", 1) or 1)
+            try:
+                last_index = KNOWN_ACTIVITIES.index(last.get("activity_id"))
+            except ValueError:
+                last_index = -1
+            if last_index >= 0:
+                for missing in KNOWN_ACTIVITIES[last_index + 1:]:
+                    rows.append({"_placeholder": True, "pass_index": pass_idx, "activity_id": missing})
         frame = tk.Frame(self.body, bg=COLORS["bg"])
         frame.pack(fill="x", pady=(0, 10))
-        columns = ("n", "activity", "http", "hash", "verdict", "rewards")
+        columns = ("pass", "n", "activity", "http", "hash", "verdict", "rewards")
         tree = ttk.Treeview(
-            frame, columns=columns, show="headings", height=4,
+            frame, columns=columns, show="headings", height=max(3, min(len(rows), 8)),
             style="Results.Treeview", selectmode="none",
         )
         spec = (
-            ("n", "#", 36), ("activity", "活动 ID", 112), ("http", "HTTP", 52),
-            ("hash", "HashStatus", 130), ("verdict", "结果", 142),
-            ("rewards", "奖励（mixId × amount）", 330),
+            ("pass", "轮", 38), ("n", "#", 32), ("activity", "活动 ID", 104),
+            ("http", "HTTP", 48), ("hash", "HashStatus", 118), ("verdict", "结果", 118),
+            ("rewards", "奖励（mixId × amount）", 310),
         )
-        for column, heading, width in spec:
-            tree.heading(column, text=heading, anchor="w")
+        for column, heading_text, width in spec:
+            tree.heading(column, text=heading_text, anchor="w")
             tree.column(column, width=width, minwidth=width, anchor="w", stretch=(column == "rewards"))
-        items = report.get("activities") or []
-        by_id = {item.get("activity_id"): item for item in items if isinstance(item, dict)}
-        for index, activity_id in enumerate(KNOWN_ACTIVITIES, 1):
-            item = by_id.get(activity_id)
-            if item is None:
-                values = (str(index), str(activity_id), "—", "—", "未发送（已停止）", "—")
+        scroll = ttk.Scrollbar(frame, orient="vertical", command=tree.yview)
+        tree.configure(yscrollcommand=scroll.set)
+        for index, item in enumerate(rows, 1):
+            pass_idx = str(item.get("pass_index", 1) or 1)
+            if item.get("_placeholder"):
+                values = (pass_idx, str(index), str(item.get("activity_id")), "—", "—", "未发送（已停止）", "—")
                 tag = "skip"
             else:
                 accepted = bool(item.get("accepted"))
@@ -572,7 +661,8 @@ class BlueCoinApp:
                 ) or "—"
                 status = item.get("status")
                 values = (
-                    str(index), str(activity_id), str(status) if status is not None else "—",
+                    pass_idx, str(index), str(item.get("activity_id")),
+                    str(status) if status is not None else "—",
                     item.get("hash_status") or "—", verdict, rewards,
                 )
             tree.insert("", "end", values=values, tags=(tag,))
@@ -580,15 +670,20 @@ class BlueCoinApp:
         tree.tag_configure("warn", foreground=COLORS["warning"])
         tree.tag_configure("fail", foreground=COLORS["danger"])
         tree.tag_configure("skip", foreground="#9ca3af")
-        tree.pack(fill="x")
+        tree.pack(side="left", fill="x", expand=True)
+        if len(rows) > tree.cget("height"):
+            scroll.pack(side="right", fill="y")
+        self._body_refs["result_tree"] = tree
         summary = gm.describe_stopped_reason(report)
-        self._add(summary, size=10, fg=(COLORS["text"] if report.get("ok") else COLORS["danger"]),
-                  pady=(0, 10))
+        summary_color = COLORS["text"]
+        if not report.get("ok"):
+            summary_color = COLORS["warning"] if report.get("cancelled") else COLORS["danger"]
+        self._add(summary, size=10, fg=summary_color, pady=(0, 10))
         row = self._button_row()
         self._primary(row, "完成", self._reset_to_start)
         self._secondary(row, "保存脱敏诊断…", self._save_diagnostics, left=10)
         self._add(
-            "奖励由服务器决定，不保证未来可用或重复领取。点“完成”会清除内存中的会话与签名材料。",
+            "奖励由服务器决定，不保证未来可用或可重复领取。点“完成”会清除内存中的会话与签名材料。",
             size=9, fg=COLORS["muted"], pady=(6, 0),
         )
 
@@ -866,6 +961,10 @@ class BlueCoinApp:
             "elapsed_seconds": result.elapsed_seconds,
             "token_sha8": self.token_sha8,
             "token_length": 36,
+            "drain_complete": result.drain_complete,
+            "drain_seconds": result.drain_seconds,
+            "drain_force_closed": result.drain_force_closed,
+            "drain_graceful_closed": result.drain_graceful_closed,
         }
         self.system_status = gm.ready_status(
             "抓取成功 · 系统已恢复",
@@ -874,7 +973,11 @@ class BlueCoinApp:
         self.system_unclean = False
         self.countdown_deadline = None
         self.cancel_event = None
-        self._add_diag(f"[capture] success: hosts_clean=True cert_removed=True sha8={self.token_sha8}")
+        self._add_diag(
+            f"[capture] success: hosts_clean=True cert_removed=True sha8={self.token_sha8} "
+            f"drain_complete={result.drain_complete} drain_seconds={result.drain_seconds} "
+            f"graceful_closed={result.drain_graceful_closed} force_closed={result.drain_force_closed}"
+        )
         self.phase = "previewing"
         self._render()
         token = self.token
@@ -943,16 +1046,44 @@ class BlueCoinApp:
     def _confirm_and_send(self) -> None:
         if self.busy or self.token is None or self.keyblock is None:
             return
-        message = (
-            "将按顺序向三个 ActivityV2 活动各发送一条签名 POST，最多 3 条。\n\n"
-            "• 仅限你自己的测试账号；可能违反游戏服务条款并带来账号风险\n"
-            "• 遇到首个失败或空奖励立即停止\n"
-            "• 不重试、不循环、不并发\n"
-            "• 奖励由服务器决定\n\n"
-            "确认现在发送这一次吗？"
-        )
+        try:
+            passes, interval = gm.parse_send_plan(self.passes_var.get(), self.pass_interval_var.get())
+        except ValueError as exc:
+            messagebox.showwarning("发送设置无效", str(exc), parent=self.root)
+            return
+        max_requests = passes * len(KNOWN_ACTIVITIES)
+        if passes == 1:
+            message = (
+                "将按顺序向三个 ActivityV2 活动各发送一条签名 POST，本次最多 3 条。\n\n"
+                "• 仅限你自己的测试账号；可能违反游戏服务条款并带来账号风险\n"
+                "• 遇到首个失败、空奖励或 HTTP 429 立即停止\n"
+                "• 不重试、不并发\n"
+                "• 奖励由服务器决定\n\n"
+                "确认现在发送这一次吗？"
+            )
+            title = "确认发送一次"
+        else:
+            cooldown_seconds = max(0.0, (passes - 1) * interval)
+            pace_warning = ""
+            if interval < DEFAULT_PASS_INTERVAL_SECONDS:
+                pace_warning = (
+                    f"• 注意：当前冷却低于实测安全默认 {DEFAULT_PASS_INTERVAL_SECONDS:g} 秒，"
+                    "更容易触发 HTTP 429（触发后会立即停止）\n"
+                )
+            message = (
+                f"将复用同一会话连续发送 {passes} 轮，最多 {max_requests} 条签名 POST。\n\n"
+                "• 每轮按顺序请求三个活动；每条重新生成随机字段并重新签名\n"
+                f"• 每轮成功后等待 {interval:g} 秒再开始下一轮；轮间冷却合计至少 {cooldown_seconds:g} 秒（不含请求耗时）\n"
+                "• 遇到首个失败、空奖励或 HTTP 429 立即停止全部后续轮次\n"
+                "• 不自动重试、不并发；只有开始下一轮前可以停止\n"
+                + pace_warning
+                + "• 仅限你自己的测试账号；可能违反游戏服务条款并带来账号风险\n"
+                "• 奖励由服务器决定；不保证可以重复领取\n\n"
+                f"确认现在发送这 {passes} 轮（最多 {max_requests} 条）吗？"
+            )
+            title = f"确认连续发送 {passes} 轮"
         confirmed = messagebox.askyesno(
-            title="确认发送一次", message=message, icon="warning",
+            title=title, message=message, icon="warning",
             default="no", parent=self.root,
         )
         if not confirmed:
@@ -962,33 +1093,66 @@ class BlueCoinApp:
     def _start_sending(self) -> None:
         if self.busy or self.token is None or self.keyblock is None:
             return
+        try:
+            passes, interval = gm.parse_send_plan(self.passes_var.get(), self.pass_interval_var.get())
+        except ValueError as exc:
+            messagebox.showwarning("发送设置无效", str(exc), parent=self.root)
+            return
         token = self.token
         keyblock = self.keyblock
         self.report = None
         self.send_error = None
         self.error_view = None
+        self.send_passes_requested = passes
+        self.send_cancel_event = threading.Event()
+        cancel_event = self.send_cancel_event
         self.phase = "sending"
-        self._add_diag("[ui] user confirmed send once")
+        self._add_diag(f"[ui] user confirmed {passes} pass(es), pass_interval={interval:g}s")
         self._render()
 
         def work(op: int) -> dict:
-            return redeem(token=token, keyblock=keyblock)
+            return redeem_passes(
+                token=token, keyblock=keyblock, timeout=REQUEST_TIMEOUT,
+                delay=DEFAULT_DELAY_SECONDS, passes=passes, pass_interval=interval,
+                cancel_event=cancel_event,
+            )
 
         self._launch("send", work)
 
+    def _cancel_sending(self) -> None:
+        if self.active_kind != "send" or self.send_cancel_event is None:
+            return
+        self.send_cancel_event.set()
+        self._add_diag("[ui] stop requested; no new pass after the current one")
+        button = self._body_refs.get("stop_send_btn")
+        if button is not None:
+            try:
+                button.configure(state="disabled")
+            except tk.TclError:
+                pass
+        self._set_status(
+            "正在停止后续轮次…",
+            "当前一轮会完成并记录；不会开始下一轮，也不会自动重试。",
+            COLORS["accent"],
+        )
+
     def _on_send_success(self, report: object) -> None:
+        self.send_cancel_event = None
         if not isinstance(report, dict):
-            self._handle_send_error(RuntimeError("redeem returned an unexpected result type"))
+            self._handle_send_error(RuntimeError("redeem_passes returned an unexpected result type"))
             return
         self.report = report
         self._add_diag(
-            f"[send] finished ok={report.get('ok')} sent={report.get('requests_sent')}/{report.get('activity_total')} "
+            f"[send] finished ok={report.get('ok')} passes={report.get('passes_completed')}/"
+            f"{report.get('passes_requested')} sent={report.get('requests_sent')}/{report.get('activity_total')} "
+            f"rate_limited={report.get('rate_limited')} cancelled={report.get('cancelled')} "
             f"stopped_reason={report.get('stopped_reason')}"
         )
         self.phase = "result"
         self._render()
 
     def _handle_send_error(self, exc: BaseException) -> None:
+        self.send_cancel_event = None
         self.send_error = exc
         self.error_view = gm.explain_send_error(exc)
         self._add_diag(f"[send] failed: {type(exc).__name__}: {str(exc)[:200]}")
@@ -1083,6 +1247,8 @@ class BlueCoinApp:
         self.exe_path = None
         self.send_error = None
         self.preview_error = None
+        self.send_cancel_event = None
+        self.send_passes_requested = None
 
     def _reset_to_start(self) -> None:
         if self.busy:
@@ -1096,6 +1262,8 @@ class BlueCoinApp:
         self.countdown_deadline = None
         self.cancel_event = None
         self.armed_game_requested = False
+        self.passes_var.set("1")
+        self.pass_interval_var.set(f"{DEFAULT_PASS_INTERVAL_SECONDS:g}")
         self.info_message = None
         self._recheck_status()
         self.phase = "start"
@@ -1204,6 +1372,13 @@ class BlueCoinApp:
                 self._set_status(
                     "正在取消并恢复系统…",
                     "窗口会在 hosts 与临时证书恢复完成后自动关闭。请不要强制结束程序。",
+                    COLORS["accent"],
+                )
+            elif self.active_kind == "send" and self.send_cancel_event is not None:
+                self.send_cancel_event.set()
+                self._set_status(
+                    "正在停止后续轮次…",
+                    "当前一轮完成后将自动关闭窗口；不会开始下一轮，也不会自动重试。",
                     COLORS["accent"],
                 )
             else:

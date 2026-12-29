@@ -39,14 +39,20 @@ class _FakeProxy:
         self.kwargs = kwargs
         self.started = False
         self.stopped = False
+        self.stop_grace: float | None = None
         self.waits = 0
         owner.proxies.append(self)
 
     def start(self):
         self.started = True
 
-    def stop(self):
+    def stop(self, grace=0.0):
+        self.stop_grace = grace
         self.stopped = True
+        return {
+            "drained": True, "grace_seconds": grace,
+            "waited_seconds": 0.0, "connections_force_closed": 0, "graceful_closed": 0,
+        }
 
     def wait_for_token(self, timeout):
         self.waits += 1
@@ -140,11 +146,16 @@ class CaptureFlowTests(unittest.TestCase):
         self.assertTrue(result.hosts_clean)
         self.assertTrue(result.cert_removed)
         self.assertEqual(result.phase, "complete")
+        self.assertTrue(result.drain_complete)
+        self.assertEqual(result.drain_seconds, 0.0)
+        self.assertEqual(result.drain_force_closed, 0)
+        self.assertEqual(result.drain_graceful_closed, 0)
         self.assertNotIn(TOKEN, repr(result))
         self.assertEqual(self.helper_calls, ["arm", "disarm"])
         self.assertEqual(len(self.proxies), 1)
         self.assertTrue(self.proxies[0].started)
         self.assertTrue(self.proxies[0].stopped)
+        self.assertEqual(self.proxies[0].stop_grace, capture.DEFAULT_DRAIN_SECONDS)
         self.assertTrue(self.crls[0].started)
         self.assertTrue(self.crls[0].stopped)
         self.assertFalse((self.home / "state.json").exists())
@@ -156,6 +167,10 @@ class CaptureFlowTests(unittest.TestCase):
         for event in self.events:
             self.assertNotIn(TOKEN, repr(event))
         self.assertNotIn(TOKEN, "\n".join(self.logs))
+        complete = [event for event in self.events if event.phase == "complete"][0]
+        self.assertTrue(complete.data.get("drain_complete"))
+        self.assertEqual(complete.data.get("drain_seconds"), 0.0)
+        self.assertEqual(complete.data.get("drain_force_closed"), 0)
 
     def test_cancel_during_wait_still_cleans_and_returns_no_token(self) -> None:
         cancel_event = threading.Event()
@@ -210,6 +225,16 @@ class CaptureFlowTests(unittest.TestCase):
             self._capture(timeout=1.0)
         self.assertEqual(ctx.exception.code, "invalid_timeout")
         self.assertTrue(ctx.exception.cleanup_complete)
+        self.assertEqual(self.helper_calls, [])
+        self.assertEqual(self.proxies, [])
+
+    def test_invalid_drain_grace_has_structured_code_before_any_change(self) -> None:
+        for bad in (-1, 61, True, "10"):
+            with self.subTest(bad=bad):
+                with self.assertRaises(capture.CaptureError) as ctx:
+                    self._capture(drain_seconds=bad)
+                self.assertEqual(ctx.exception.code, "invalid_drain_grace")
+                self.assertTrue(ctx.exception.cleanup_complete)
         self.assertEqual(self.helper_calls, [])
         self.assertEqual(self.proxies, [])
 
@@ -268,6 +293,7 @@ class CaptureFlowTests(unittest.TestCase):
         self.assertEqual(self.helper_calls, ["arm", "disarm", "disarm"])
         self.assertTrue(self.proxies[0].stopped)
         self.assertTrue(self.crls[0].stopped)
+        self.assertEqual(self.proxies[0].stop_grace, capture.DEFAULT_DRAIN_SECONDS)
         self.assertEqual(capture._RETAINED_SERVICES, [])
         self.assertFalse((self.home / "state.json").exists())
         self.assertFalse((self.home / "certs").exists())

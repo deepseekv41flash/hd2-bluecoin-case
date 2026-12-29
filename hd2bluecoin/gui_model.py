@@ -8,6 +8,7 @@ keeps ``gui.py`` focused on widgets and worker-thread coordination.
 from __future__ import annotations
 
 import os
+import math
 import re
 import subprocess
 from dataclasses import dataclass
@@ -19,6 +20,7 @@ from .capture import CaptureError, CaptureEvent, capture_home
 from .constants import API_HOST
 from .hostsfile import active_api_mappings, decode_hosts, system_hosts_path
 from .keyblock import KeyblockError, extract_legacy_keyblock, find_game_exe
+from .client import MAX_PASSES
 
 CAPTURE_CA_SUBJECT = "HD2 BlueCoin Case Local Capture CA"
 CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
@@ -244,6 +246,23 @@ def explain_send_error(exc: BaseException) -> tuple[str, str]:
     )
 
 
+def parse_send_plan(passes_text: object, interval_text: object) -> tuple[int, float]:
+    """Parse and bound the GUI's repeat settings without touching the network."""
+    try:
+        passes = int(str(passes_text).strip())
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"轮数必须是 1 到 {MAX_PASSES} 的整数。") from exc
+    if not (1 <= passes <= MAX_PASSES):
+        raise ValueError(f"轮数必须是 1 到 {MAX_PASSES} 的整数。")
+    try:
+        interval = float(str(interval_text).strip())
+    except (TypeError, ValueError) as exc:
+        raise ValueError("轮间冷却必须是 0 到 300 秒之间的数字。") from exc
+    if not math.isfinite(interval) or not (0 <= interval <= 300):
+        raise ValueError("轮间冷却必须是 0 到 300 秒之间的数字。")
+    return passes, interval
+
+
 def activity_failure_hint(item: dict) -> str:
     """Translate one non-rewarded activity result into an actionable hint."""
     status = item.get("status")
@@ -251,6 +270,11 @@ def activity_failure_hint(item: dict) -> str:
     accepted = bool(item.get("accepted"))
     if item.get("network_error"):
         return "网络/TLS 错误，未取得服务器回执。请检查网络后重新开始；不要立即重复发送。"
+    if status == 429:
+        hint = "触发限流（HTTP 429）。已立即停止本轮及后续所有轮次，不重试，也不会自动等待后重发。"
+        if item.get("retry_after"):
+            hint += f" 服务器 Retry-After：{item['retry_after']}。"
+        return hint
     if status == 401:
         return "会话已过期或已退出登录（HTTP 401）。请重新抓取一次新会话；不要重复使用旧会话。"
     if status == 422:
@@ -269,15 +293,29 @@ def activity_failure_hint(item: dict) -> str:
 
 
 def describe_stopped_reason(report: dict) -> str:
-    """Summarize the single-pass stop reason from a redeem report."""
+    """Summarize the stop reason and pass aggregate from a redeem report."""
     reasons = {"not_accepted": "未通过签名验证", "no_rewards": "请求被接受但没有奖励"}
     reason = report.get("stopped_reason")
     items = report.get("activities") or []
+    passes_requested = int(report.get("passes_requested", 1) or 1)
+    passes_completed = int(report.get("passes_completed", 0 if reason else passes_requested) or 0)
     if not reason:
+        if passes_requested > 1:
+            return (
+                f"计划的 {passes_requested} 轮全部完成，所有请求均被服务器接受并返回奖励。"
+                "奖励由服务器决定，不保证未来可用或可重复领取。"
+            )
         return "本次通过的三条请求均被服务器接受并返回奖励。奖励由服务器决定，不保证未来可用或重复领取。"
     last = items[-1] if items else None
-    base = ("已停止：" + reasons.get(str(reason), str(reason)) + "。没有重试，也不会自动发送剩余活动。")
-    if isinstance(last, dict):
+    reason_label = reasons.get(str(reason), str(reason))
+    if report.get("rate_limited") or (isinstance(last, dict) and last.get("status") == 429):
+        reason_label = "触发服务器限流（HTTP 429）"
+    elif reason == "cancelled":
+        reason_label = "已按请求停止后续轮次"
+    base = "已停止：" + reason_label + "。没有重试，也不会自动发送剩余活动。"
+    if passes_requested > 1:
+        base = f"已完成 {passes_completed}/{passes_requested} 轮。" + base + " 后续轮次已停止。"
+    if isinstance(last, dict) and reason != "cancelled":
         base += "\n第 " + str(len(items)) + " 条（activityId32 " + str(last.get("activity_id")) + "）：" + activity_failure_hint(last)
     return base
 
@@ -301,6 +339,11 @@ def sanitize_report(report: dict | None, *, token: str | None = None) -> dict | 
         "activity_total": report.get("activity_total"),
         "requests_sent": report.get("requests_sent"),
         "stopped_reason": report.get("stopped_reason"),
+        "passes_requested": report.get("passes_requested", 1),
+        "passes_completed": report.get("passes_completed"),
+        "pass_interval_seconds": report.get("pass_interval_seconds"),
+        "rate_limited": bool(report.get("rate_limited", False)),
+        "cancelled": bool(report.get("cancelled", False)),
         "activities": [],
     }
     for item in report.get("activities") or []:
@@ -308,6 +351,7 @@ def sanitize_report(report: dict | None, *, token: str | None = None) -> dict | 
             continue
         entry: dict[str, Any] = {
             "activity_id": item.get("activity_id"),
+            "pass_index": item.get("pass_index", 1),
             "status": item.get("status"),
             "hash_status": item.get("hash_status"),
             "accepted": item.get("accepted"),
@@ -315,6 +359,8 @@ def sanitize_report(report: dict | None, *, token: str | None = None) -> dict | 
             "elapsed_seconds": item.get("elapsed_seconds"),
             "rewards": [],
         }
+        if item.get("retry_after") is not None:
+            entry["retry_after"] = scrub_text(str(item["retry_after"]), token=token)[:80]
         for reward in item.get("rewards") or []:
             if isinstance(reward, dict):
                 entry["rewards"].append({"mixId": reward.get("mixId"), "amount": reward.get("amount")})
@@ -397,7 +443,8 @@ def build_diagnostics(
         safe_data = {
             key: event.data[key] for key in (
                 "code", "error_phase", "hosts_clean", "cert_removed", "cleanup_complete",
-                "timeout", "elapsed_seconds", "length",
+                "timeout", "elapsed_seconds", "length", "drain_complete", "drain_seconds",
+                "drain_force_closed", "drain_graceful_closed",
             ) if key in event.data
         }
         data["events"].append({

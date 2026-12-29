@@ -2,12 +2,12 @@
 
 《HELLDIVERS 2》**自带抓包与 ActivityV2 奖励客户端的最小 GPLv3 产品实现**，也是研究仓 [`deepseekv41flash/hd2-signature-lab`](https://github.com/deepseekv41flash/hd2-signature-lab) 的应用案例。
 
-0.2.0-rc.1 起，产品有两种形态：
+0.2.0 起，产品有两种形态：
 
 - **Windows x64 便携包（onedir ZIP，无需安装 Python/Git）**：图形界面 `HD2 BlueCoin Case.exe` + 命令行 `hd2-bluecoin.exe` 共用 `_internal/`。当前由 [`tools/build_portable.py`](tools/build_portable.py) 本地构建；**尚未发布 GitHub Release，未做 Authenticode 签名**。
 - **源码 / pip 安装**：`python -m hd2bluecoin ...` 保留给自动化、高级用户与测试；也可 `python -m hd2bluecoin.gui` 或安装后的 `hd2-bluecoin-gui`。
 
-> **版本状态（0.2.0-rc.1，2026-12-30）**：便携打包、冻结 exe、Tkinter GUI、抓包取消/进度/结构化错误已完成离线验证，并在作者自有测试号上完成两条受控实机链：冻结 `0.2.0-alpha.1` CLI（`capture --launch-game` → 自动清理 → 一次 3/3 HTTP 200 `SignatureValid` rewards）与冻结 `0.2.0-rc.1` GUI（经环境变量门控的自测控制器驱动真实 Tk 事件循环与同一批按钮处理函数，外部 runner 在 armed 后关闭旧游戏，自测控制器自动回答“确认发送”对话框；抓到 token → 预演 → 一次 3/3 rewards → “完成”清内存会话 → 正常退出）。两条链结束后都独立核验 hosts、根存储、443/8080 与 capture state 干净。**仍未做**：无 Python 干净 VM 手工全流程、真实鼠标/键盘逐按钮点击（CUA 对 GUI 的访问授权超时；确认对话框由自测控制器自动回答）、代码签名、GitHub Release 或自动更新。0.1.0 的实机记录见 [docs/evidence.md](docs/evidence.md)；请勿把自动自测等同于手工 GUI 走查或对未来的保证。
+> **版本状态（0.3.0-rc.1，2026-12-30）**：在 0.2.0-rc.1 的结构化抓包/薄 GUI/便携包基础上，本版加入受控多轮重复发包与抓包后 TLS 优雅关闭。源码 live 已验证：① 抓包排空并在宽限期后发送 TLS `close_notify`，`graceful_closed=2 force_closed=0`，CUA 截图显示游戏正常进入飞船界面（此前仅排空到期硬切会复现 Error 7/56 类断连）；② 同一 token 跨独立 CLI 进程复用，多轮 6/6 条 HTTP 200 / `SignatureValid` / rewarded；③ 自有测试号顺序请求实测：连续 9 条成功后第 10 条返回 HTTP 429，空闲约 69–75 秒后恢复，因此多轮默认轮间冷却定为 25 秒、遇 429 立即停止且不重试。**仍未做**：无 Python 干净 VM 手工全流程、真实鼠标逐按钮点击（CUA 对 GUI 访问授权超时；GUI live 由自测控制器自动回答确认框）、代码签名、GitHub Release 或自动更新。详见 [docs/evidence.md](docs/evidence.md) §7；历史 0.2.0 记录见 §5。
 >
 > **高风险、仅测试账号。** 本工具会临时更改系统 hosts 与本机根证书信任（正常退出/超时会自动恢复），也会让服务器向当前账号发放奖励；可能违反游戏服务条款并导致封号、奖励回收或其他账号处置。作者只在**自有测试账号**上实测。不要在主账号、别人的账号或生产环境运行。本项目与 Arrowhead Game Studios、Sony Interactive Entertainment 或 Steam 无关，未获其认可。
 
@@ -21,16 +21,16 @@
   - 仅从 `User-Agent` 含 `Stingray` 的请求头 `Authorization: session <UUID>` 提取 token，不落请求/响应正文，不打印原值；
   - 通过一次 UAC 提权助手完成两项临时系统修改：`LocalMachine\Root` 临时信任本产品 CA；hosts 追加带唯一标记 `# hd2-bluecoin-case` 的一行。退出时**先移除并验证 hosts，再删 CA 信任，最后停中继**；
   - 异常退出后可 `python -m hd2bluecoin cleanup` 或在 GUI 点“清理残留”恢复；下一次抓取也会先自动清理遗留 state。
-- **产品奖励链**：自动从本机 Steam 注册表/库配置定位 `helldivers2.exe`，在内存中静态解码 legacy 签名块；生成新 `uniqueId` / `objectId` / UUIDv4 `missionId` 与当前微秒 `ct`；一次顺序 pass，最多 3 条 POST，间隔 0.75 秒；遇到首个非 200 / 非 `SignatureValid` / 空 rewards 即停，不重试。
-- **薄 GUI（Tkinter/ttk）**：启动只读状态检查；主动作“开始抓取会话”；armed 后引导退出并重启游戏、可请求 Steam 启动；抓取成功并确认系统恢复后自动进入不联网预演；再次明确确认才发送一次；逐项 HTTP / `HashStatus` / accepted / rewarded / `mixId × amount`；固定“清理残留”与“诊断”；可保存脱敏诊断 JSON。**GUI 的会话 token 只保存在进程内存中，不写文件、不复制到剪贴板、不进命令行。**
+- **产品奖励链**：自动从本机 Steam 注册表/库配置定位 `helldivers2.exe`，在内存中静态解码 legacy 签名块；生成新 `uniqueId` / `objectId` / UUIDv4 `missionId` 与当前微秒 `ct`；默认单轮，最多 3 条 POST，间隔 0.75 秒；可显式 `--passes 1..20` 或 GUI 选择多轮，复用同一 session token 顺序重复，轮间默认冷却 **25 秒**（可调；低于默认会提示 429 风险）；任何非 200 / 非 `SignatureValid` / 空 rewards / HTTP 429 即停，不自动重试、不并发。
+- **薄 GUI（Tkinter/ttk）**：启动只读状态检查；主动作“开始抓取会话”；armed 后引导退出并重启游戏、可请求 Steam 启动；抓取成功并确认系统恢复后自动进入不联网预演；预演页可选 **1–20 轮**与轮间冷却（默认 1 轮 / 25 秒），再次明确确认才发送计划；多轮发送时可“停止后续轮次”（当前一轮完成后停止），关窗也会请求停止后续轮次；逐项显示轮次、HTTP / `HashStatus` / accepted / rewarded / `mixId × amount`，首个失败、空奖励或 HTTP 429 即停。固定“清理残留”与“诊断”；可保存脱敏诊断 JSON。**GUI 的会话 token 只保存在进程内存中，不写文件、不复制到剪贴板、不进命令行。**
 - **脱敏输出**：`capture` 只显示 token 的 SHA-256 前 8 位；`redeem` 只解析/显示 `mixId` 与 `amount`，忽略 `platformAccountId`，结果报告不含 token、Authorization、keyblock 或响应正文。
 
 **不包含 / 刻意不做：**
 
 - 不包含游戏内存读写、进程注入、修改游戏文件、反作弊绕过或驱动；抓包是网络层 TLS 中继，token 不是从进程内存取的。
 - 不发送 `/api/Operation/Mission/end` 假结算，不构造任意奖励字段；奖励由服务器按活动配置决定。
-- 没有无限循环、重试、并发、批量参数、任意活动 ID 参数或持久化 token。每次 `redeem` 最多 3 条；重复执行须由用户再次显式调用。
-- 0.2.0-rc.1 没有自动更新、版本检查或代码签名；`capture` 是 Windows 专用（UAC、Schannel、Windows 证书存储、hosts），冻结包目标为 Windows 10/11 x64。
+- 没有无限循环、自动重试、并发或任意活动 ID 参数。重复发送必须显式配置（CLI `--passes` / `--pass-interval` 或 GUI 设置，可停止后续轮次），最多 20 轮（计划内最多 60 条）；默认 1 轮、25 秒轮间冷却；不会持久化 token。
+- 0.3.0-rc.1 没有自动更新、版本检查或代码签名；`capture` 是 Windows 专用（UAC、Schannel、Windows 证书存储、hosts），冻结包目标为 Windows 10/11 x64。
 
 > **继续开发与维护**：模块地图、抓包清理不变量、实测边界、便携构建、验证结果与剩余路线见 [docs/HANDOFF.md](docs/HANDOFF.md)。
 
@@ -45,13 +45,13 @@ python -m pip install ".[build]"
 python tools/build_portable.py
 ```
 
-构建脚本依次做：版本一致性检查 → 95 项 unittest → 生成图标 → PyInstaller onedir（CLI + 窗口 GUI）→ 复制 LICENSE/说明/第三方声明 → 冻结离线冒烟 → ZIP → SHA-256 → 解压后再冒烟。产物：
+构建脚本依次做：版本一致性检查 → 111 项 unittest → 生成图标 → PyInstaller onedir（CLI + 窗口 GUI）→ 复制 LICENSE/说明/第三方声明 → 冻结离线冒烟 → ZIP → SHA-256 → 解压后再冒烟。产物：
 
 - `dist\HD2 BlueCoin Case\`：便携目录；
-- `dist\hd2-bluecoin-case-0.2.0-rc.1-windows-x64-portable.zip`；
+- `dist\hd2-bluecoin-case-0.3.0-rc.1-windows-x64-portable.zip`；
 - `dist\SHA256SUMS.txt`。
 
-拿到 ZIP 后先核对校验值：`Get-FileHash .\hd2-bluecoin-case-0.2.0-rc.1-windows-x64-portable.zip -Algorithm SHA256`。**目前构建未签名**，SmartScreen 或安全软件可能提示未知发布者；请只从项目官方渠道获取，并核对 SHA-256。解压后目录内 `PORTABLE_README.txt` 有快速说明，`THIRD_PARTY_NOTICES.txt` 与 `licenses/` 是第三方组件声明。
+拿到 ZIP 后先核对校验值：`Get-FileHash .\hd2-bluecoin-case-0.3.0-rc.1-windows-x64-portable.zip -Algorithm SHA256`。**目前构建未签名**，SmartScreen 或安全软件可能提示未知发布者；请只从项目官方渠道获取，并核对 SHA-256。解压后目录内 `PORTABLE_README.txt` 有快速说明，`THIRD_PARTY_NOTICES.txt` 与 `licenses/` 是第三方组件声明。
 
 #### 图形界面流程（推荐普通用户）
 
@@ -59,14 +59,14 @@ python tools/build_portable.py
 2. 双击 `HD2 BlueCoin Case.exe`。启动状态卡会只读检查：是否留有上次抓取 state、hosts 是否有冲突映射、根存储是否有本工具临时 CA。有遗留会先引导点“清理残留”。
 3. 点击**开始抓取会话**，UAC 弹窗选择“是”。界面说明会临时修改 hosts 与受信任根存储；界面持续显示阶段，并有“取消抓取并恢复网络”。
 4. 界面显示**已就绪**后，按提示：若游戏在运行先完全退出 → 点“打开游戏（Steam）”（或自己从 Steam 重启）→ 登录你自己的测试账号并进入大厅/游戏等待。`打开游戏（Steam）` 与 CLI 的 `--launch-game` 使用同一 Steam URI；该分支已在 2026-12-30 的冻结 CLI/GUI 实机验证中通过（GUI 部分由自测控制器调用同一按钮处理函数，不是手工鼠标点击）。
-5. 成功后状态显示 hosts 已还原、临时 CA 已移除、中继已停止；随后自动读取本机游戏 exe 生成预演。读取失败时可手动选择 `bin\helldivers2.exe`；版本布局不匹配时会明确提示尚未适配，不会发送请求。
-6. 预演页显示打码会话（长度 36 + sha8）、三个活动顺序和规则。点击**确认发送一次（最多 3 条）**后还会弹出一个**默认“否”**的确认框；确认前不联网。
-7. 结果页逐项显示 HTTP、HashStatus、accepted、rewarded、`mixId × amount` 与首败/空奖励即停的原因；不会自动重试或补发。“完成”会清除内存里的会话与签名材料。
+5. 成功后状态显示 hosts 已还原、临时 CA 已移除、本地中继已排空/停止（现有连接在 10 秒宽限内继续转发，到期由 TLS `close_notify` 收尾）；随后自动读取本机游戏 exe 生成预演。读取失败时可手动选择 `bin\helldivers2.exe`；版本布局不匹配时会明确提示尚未适配，不会发送请求。
+6. 预演页显示打码会话（长度 36 + sha8）、三个活动顺序与规则，以及“同一会话连续发送”设置：轮数 1–20、轮间冷却 0–300 秒（默认 1 轮 / 25 秒）。点击**确认发送（按上方轮数）**后还会弹出一个**默认“否”**的确认框；多轮时确认框显示总请求数、冷却合计与限流风险；确认前不联网。
+7. 结果页逐项显示轮次、HTTP、HashStatus、accepted、rewarded、`mixId × amount` 与首败/空奖励/HTTP 429 即停的原因；多轮发送中可点“停止后续轮次”，不会自动重试或补发。停止后当前一轮完成即止。“完成”会清除内存里的会话与签名材料。
 8. **“清理残留”始终在底部**：清理会验证并还原 hosts、移除临时 CA、停止本地服务；清理未完成前窗口会阻止直接退出（关窗会先尝试取消并清理）。
 
 底部“诊断”可展开日志，并可“保存脱敏诊断…”为 JSON；默认不含 token、`X-Signature`、请求字段、账号 ID、原始响应或 keyblock（同时把外网 IP 与用户目录替换为占位符）。
 
-> 发布验证专用：设置 `HD2_BLUECOIN_GUI_LIVE_TEST_FILE` 时，`gui.main()` 会启用仅用于构建验证的自测控制器（`hd2bluecoin/gui_live_test.py`）；它按“开始抓取 → armed 后等待外部关游戏 → 打开游戏 → 预演 → 确认发送（自动回答对话框为是）→ 结果 → 完成”的顺序调用与按钮相同的处理函数，并写出脱敏状态 JSON。普通用户请勿设置此变量；默认启动不会加载它。
+> 发布验证专用：设置 `HD2_BLUECOIN_GUI_LIVE_TEST_FILE` 时，`gui.main()` 会启用仅用于构建验证的自测控制器（`hd2bluecoin/gui_live_test.py`）；它按“开始抓取 → armed 后等待外部关游戏 → 打开游戏 → 预演 → 确认发送（自动回答对话框为是）→ 结果 → 完成”的顺序调用与按钮相同的处理函数，并写出脱敏状态 JSON。维护者可另设 `HD2_BLUECOIN_GUI_LIVE_PASSES` / `HD2_BLUECOIN_GUI_LIVE_PASS_INTERVAL` 验证多轮（默认 1 轮 / 25 秒）。普通用户请勿设置这些变量；默认启动不会加载它。
 
 便携包里的命令行：
 
@@ -75,6 +75,7 @@ python tools/build_portable.py
 .\hd2-bluecoin.exe capture --out "$env:LOCALAPPDATA\HD2BlueCoinCase\session_token.txt" --launch-game --timeout 180
 .\hd2-bluecoin.exe redeem --token-file "$env:LOCALAPPDATA\HD2BlueCoinCase\session_token.txt"
 .\hd2-bluecoin.exe redeem --token-file "$env:LOCALAPPDATA\HD2BlueCoinCase\session_token.txt" --confirm-send --out "$env:LOCALAPPDATA\HD2BlueCoinCase\bluecoin-run.json"
+.\hd2-bluecoin.exe redeem --token-file "$env:LOCALAPPDATA\HD2BlueCoinCase\session_token.txt" --passes 3 --confirm-send   # 默认轮间冷却 25s
 .\hd2-bluecoin.exe cleanup
 ```
 
@@ -114,7 +115,7 @@ python -m hd2bluecoin capture --out $token --launch-game --timeout 180
 6. 先执行提权 `disarm`：移除 `# hd2-bluecoin-case` hosts 行并验证没有活动映射，再删除临时 CA 信任；只有 hosts 验证干净后才停中继并删私有证书/状态。**如果 hosts 无法恢复，中继会故意保持运行，避免游戏 API 变成无监听的连接黑洞**；按提示重试 `cleanup`。0.2.0 起，如果 UAC 根本未启动（`ElevationNotStarted`）且 hosts 经独立复核仍干净，会跳过多余的第二次清理 UAC；其余情况仍保守重试清理。
 7. 成功后显示 token 长度与 sha8，并把 36 字符 UUID 写入 `--out`（默认 `%LOCALAPPDATA%\HD2BlueCoinCase\session_token.txt`）。`--out` 不允许位于源码仓库、冻结安装目录或其 `_internal` 资源目录内。
 
-> **抓包后游戏可能弹一次网络错误**：抓包成功时游戏仍持有经过中继的连接；中继停止会关闭这些连接，因此可能弹出类似 `ERROR ... Error: 56 ... communicate with our server. Try again` 的瞬时提示。另需注意：Error 56 是通用的接收/连接中断类错误，也可能来自上游或跨境链路偶发故障（实测中游戏随后自行恢复连接）。这只是可能的瞬时副作用，不能据此认定系统未清理。此时可先点 **Retry** 或稍等；同时确认 hosts、CA 与 443 端口已经恢复（`cleanup`/状态检查）。它不影响已保存的 token。
+> **抓包后游戏断连的修复**：0.2.0-rc.1 及更早版本在停止中继时会切断游戏仍持有的 TLS 连接，曾出现 `Error 56`（本次仅加“排空后硬切”还复现了同类 `Error 7`）。0.3.0-rc.1 先关闭监听并让在途隧道继续转发至 10 秒宽限期，到期先用 TLS `close_notify` 有界收尾，再回收仍未结束的连接；源码 live 中 `graceful_closed=2 force_closed=0`，CUA 截图确认游戏正常进入飞船界面。通用传输错误仍可能来自上游/跨境链路；若遇到，请先确认 hosts/CA/443 已恢复，再 Retry/稍等，抓到的 token 不受影响。
 
 可选参数：`--listen-ip <非回环IPv4>` 显式指定本机监听地址；`--crl-port <N>` 指定 CRL 端口；`--timeout <5..1800>` 等待时间；`--launch-game` 启动 Steam URI。`capture`/`redeem` 现在也支持编程式进度与协作取消（见 `capture_session()`），CLI 行为不变。
 
@@ -126,9 +127,11 @@ python -m hd2bluecoin capture --out $token --launch-game --timeout 180
 # 默认 DRY-RUN：不联网。只打印打码 token、默认 legacy UA/t8w6、keyblock 字节数与三个活动 ID。
 python -m hd2bluecoin redeem --token-file $token
 
-# 明确同意在自己的测试号上发送一次（最多三条 POST）
+# 明确同意在自己的测试号上发送一次（默认 1 轮，最多三条 POST）
 python -m hd2bluecoin redeem --token-file $token --confirm-send `
   --out (Join-Path $lab 'bluecoin-run.json')
+# 同一份抓包/同一 token 连续 3 轮（默认轮间冷却 25 秒）
+python -m hd2bluecoin redeem --token-file $token --passes 3 --confirm-send --out (Join-Path $lab 'bluecoin-3p.json')
 ```
 
 `redeem` 行为：
@@ -136,14 +139,22 @@ python -m hd2bluecoin redeem --token-file $token --confirm-send `
 1. 顺序遍历三个内置活动 ID `2140130854`、`170839374`、`1967761220`；每个生成新的随机 32 位 `uniqueId` / `objectId`、UUIDv4 `missionId`，body 为 `{"uniqueId":...,"activityId32":<id>,"missionId":"...","objectId":...,"gmiStr":"","participants":[]}`；
 2. 每条用当前本机 Unix 微秒 `ct` 重新计算 `X-Signature`（legacy UA、`Key_ID: t8w6`、本机 exe 解出的 512 字节块），不重放旧签名；
 3. 逐条 POST 到 `https://api.live.prod.thehelldiversgame.com/api/Operation/Mission/ActivityV2`，默认 TLS 校验、直连（忽略环境代理）、不跟随重定向；
-4. 只有 `status=200` **且** `HashStatus: SignatureValid` **且** 响应有奖励项才继续下一条；成功间默认等 0.75 秒；否则立即停止（不重试、不补发剩余活动）；
-5. 只保留 `mixId`/`amount`；`--out` 可选脱敏 JSON 报告请放仓外。
+4. 只有 `status=200` **且** `HashStatus: SignatureValid` **且** 响应有奖励项才继续下一条；成功间默认等 0.75 秒；否则立即停止本轮的剩余活动和所有后续轮次（不重试、不补发剩余活动）；
+5. 可选 `--passes 1..20`（默认 1）与 `--pass-interval 0..300`（默认 25 秒）：在**同一 session token** 上顺序重复完整轮次，每轮成功后等待冷却再进入下一轮；低于默认冷却会提示 429 风险；任意 HTTP 429、空奖励、非 200、非 `SignatureValid` 或网络错都会立即结束全部后续轮次。另可 `--delay 0..30` 调整轮内请求间隔；
+6. 只保留 `mixId`/`amount`；`--out` 报告含 `X-Signature`/请求字段等现场数据（无原始 token），请放仓外私有目录保管。
+
 
 成功退出码 0 且 `result: ok=True`；HTTP/业务/网络不满足退出 1 并给出停止原因；输入错误退出 2 且未联网。`--json` 只输出机器可读 JSON。
 
 **0.1.0 实测（2026-12-29，作者自有测试号，CLI 内核）**：用内置 `capture` 独立抓到当前会话 token，随后 `redeem --confirm-send` 一次通过 3 条请求全部 HTTP 200、`HashStatus: SignatureValid`，全部返回奖励（`2140130854` → `2254107389 × 10`；`170839374` → `1276729503 × 3`、`2398121714 × 3`；`1967761220` → `3608481516 × 100`）。同一天更早一次独立调用中，中间活动返回过各 `1`。**奖励数量/是否继续可领由服务端决定**；本工具不保证固定收益、重复领取上限、当前或未来 build 仍可用，也没有独立核对游戏内余额/持久化。完整记录见 [docs/evidence.md](docs/evidence.md)。
 
-**0.2.0-rc.1 实测（2026-12-30，作者自有测试号）**：
+**0.3.0-rc.1 实机（2026-12-30，作者自有测试号）**：
+
+- **Error 56 修复验证**：源码抓包加入优雅排空 + TLS `close_notify` 后日志为 `waited=11.379s graceful_closed=2 force_closed=0`，hosts/CA/端口/capture state 全干净；CUA 截图确认游戏进入飞船主界面、无 Error 弹窗。对照实验（只排空、到期硬切）仍出现 `Error 7 / communicate with our server`。
+- **同一抓包重复发包**：同一私有 token 跨多个独立 CLI 进程复用；`--passes 2 --pass-interval 5` 与最终默认 `--passes 2`（25 秒冷却）均为 2/2 轮、6/6 条 HTTP 200 / `SignatureValid` / rewarded；每轮仍重新签名。
+- **限流实测**：两个独立周期均为连续 **9 条成功**后下一条 HTTP 429（空 body、无 `Retry-After`；`HashStatus: SignatureValid` 但状态码非 200，故未计为 accepted/rewarded）；首个 429 后程序立即停止、未重试。空闲约 **69–75 秒**后单请求恢复 200/rewarded。默认轮间冷却因此取 25 秒；精确限流窗口/并发行为未确定。完整数据见 [docs/evidence.md](docs/evidence.md) §7。
+
+**历史 0.2.0-rc.1 实测（2026-12-30，作者自有测试号）**：
 
 - 冻结 CLI（与 rc.1 同核心的 `0.2.0-alpha.1` 构建）：关闭运行中的游戏后执行 `capture --launch-game --timeout 180`，armed 后由 Steam URI 自动重新启动游戏并抓到 token；自动清理后 hosts/CA/端口/state 均干净。随后 `redeem --confirm-send` 一次 pass 3/3 全部 HTTP 200、`SignatureValid`、有 rewards：`2140130854` → `2254107389 × 10`；`170839374` → `1276729503 × 2`、`2398121714 × 2`；`1967761220` → `3608481516 × 100`。原始 token 文件已删除，私有报告仅留仓外。
 - 冻结 GUI（`0.2.0-rc.1`，环境变量门控自测控制器）：状态 ready → 开始抓取 → armed（1.9s 内）→ 外部 runner 优雅关闭旧游戏 → GUI “打开游戏”按钮经 Steam 重新启动 → 抓到 token（清理结果 `hosts_clean=True`、`cert_removed=True`）→ 预演（512B keyblock、三活动）→ 自测控制器自动回答确认对话框“是”→ 一次 3/3 全 200 / `SignatureValid` / rewards（同上）→ “完成”清除内存会话（`token_cleared=True`）→ 正常退出 0；清理后状态 ready。
@@ -158,11 +169,13 @@ python -m hd2bluecoin redeem --token-file $token --confirm-send `
 | `capture [--out PATH] [--timeout S] [--launch-game] [--listen-ip IP] [--crl-port N]` | 内置独立抓包；默认写 `%LOCALAPPDATA%\HD2BlueCoinCase\session_token.txt`；默认等 180s；成功退出 0，失败/超时退出 1，`--out` 在仓库/冻结安装树内退出 2。 |
 | `cleanup` | 恢复中断抓包留下的 hosts 与 CA；幂等；恢复失败退出 1 并保留 state。 |
 | `redeem --token-file PATH` | 读取 token 并预演（默认不联网）。 |
-| `redeem ... --confirm-send` | 真正发送一次通过，最多三条。 |
+| `redeem ... --confirm-send` | 按计划发送；默认 1 轮、最多 3 条 POST；`--passes N` 可到 20 轮。 |
 | `redeem ... --out PATH` | 仅在 confirm 后写脱敏 JSON 报告（含 `X-Signature` 等现场数据，按私有日志保管）。 |
 | `--exe PATH` / `--keyblock-file PATH` | 覆盖本地 legacy 块来源；自动 Steam 定位失败时使用。 |
 | `--ua TEXT` / `--key-id ID` | 高级覆盖；默认是历史验证过的 legacy UA 与 `t8w6`；非默认组合需匹配同一套 keyblock，本仓不保证可用。 |
 | `--timeout SEC` / `--delay SEC`（redeem） | redeem 单 HTTP 超时默认 20s（≤120）；成功请求间隔默认 0.75s（0–30）。 |
+| `--passes N`（redeem） | 顺序轮数 1–20，默认 1；复用同一 token，每轮重新生成随机字段并重新签名。 |
+| `--pass-interval SEC`（redeem） | 成功一轮后的轮间冷却 0–300 秒，默认 25 秒；低于默认会提示 HTTP 429 风险；遇 429 立即停止且不重试。 |
 
 **自动取块边界**：默认针对本机安装的 build 47662 布局（`.rdata` 中与历史 `t8w6` 配对的槽），只在本机内存解码，不写块文件、不读进程。游戏更新导致 RVA 布局变化时会报不映射；GUI 会把它翻译为“当前游戏版本尚未适配”，不要假定旧布局在新 build 上有效，也不要把别人的块放进本仓。
 
@@ -171,7 +184,7 @@ python -m hd2bluecoin redeem --token-file $token --confirm-send `
 | 观察 | 含义 | 处理 |
 |---|---|---|
 | `capture` 成功并恢复干净 | hosts/CA/中继已清理；token 只在内存（GUI）或私有文件（CLI）。 | 可继续预演/确认 `redeem`。 |
-| `capture` 结束后游戏弹 `Error 56` / `communicate with our server` | 可能是中继停止关闭了游戏仍持有的抓包连接，也可能是上游/跨境链路偶发故障；Error 56 本身不是 hosts/CA 残留判据 | 先确认 hosts/CA/端口已恢复；点 **Retry** 或稍等，持续则重启游戏。抓到的 token 不受影响。 |
+| `capture` 结束后游戏弹 `Error 56` / `communicate with our server` | 0.3.0 起已用排空 + TLS `close_notify` 修复此前抓包收尾切断连接的问题（源码 live 无错误）；若仍出现，也可能是上游/跨境链路偶发，Error 56 本身不是 hosts/CA 残留判据 | 先确认 hosts/CA/端口已恢复；点 **Retry** 或稍等，持续则重启游戏。抓到的 token 不受影响。 |
 | `capture` 超过 timeout 未见 token | 游戏没走中继（旧 keep-alive 连接仍在直连、未登录、未产生新连接等） | 按设计已自动恢复 hosts/CA/中继。重新抓取后在 armed 状态重启/登录游戏。GUI 的提示同此。 |
 | `hosts cleanup failed` / `hosts_cleanup_failed` | 提权恢复未验证；中继故意保留避免黑洞 | 不要强杀进程；点“清理残留”/重试清理，或在终端用 `cleanup`。GUI 在同一进程清理验证成功后会停止保留的中继。 |
 | `certificate_cleanup_failed` / 根证书移除未验证 | hosts 已恢复、中继已停，但 CA 可能仍在根存储 | 点“重试清理”；检查安全软件是否拦截证书存储。 |
@@ -180,7 +193,8 @@ python -m hd2bluecoin redeem --token-file $token --confirm-send `
 | 三条均 200 + `SignatureValid` 且有 rewards，退出 0 | 本次三连奖励请求已被接受并返回奖励回执 | 可保留脱敏报告；勿公开 token/原始抓包；清理私有 token。 |
 | 401 | token 过期/属于已结束登录会话 | 不要用旧 token 重试；重新 `capture`（GUI 回到开始重新抓取）。 |
 | 422 + `SignatureInvalid` | 签名材料不匹配（默认 legacy 组合失效、覆盖不一致、exe/时钟异常等） | 停止并离线核对；不要刷请求；等待兼容更新。 |
-| 404 / 其他非 200，或 200 但空 rewards/缺 `SignatureValid` | 业务拒绝/限流/协议变化；不计为 rewarded | 已自动停止，不补发、不重试。 |
+| 404 / 其他非 200，或 200 但空 rewards/缺 `SignatureValid` | 业务拒绝/协议变化；不计为 rewarded | 已自动停止，不补发、不重试。 |
+| HTTP 429 | 触达服务端短时限流：本次自有测试号顺序请求观测为 9 条成功后第 10 条 429，空闲约 69–75 秒后恢复；精确算法未知 | 当前运行立即停止全部后续轮次，不重试；不要立刻重复发送，等待后由用户重新明确确认。多轮默认冷却 25 秒，降低冷却会提示风险。 |
 | TLS/DNS/连接错误 | 未获应用层回执；网络/代理/hosts 未还原等 | 检查网络与状态；本工具忽略环境代理、默认校验证书、不提供关闭 TLS 检查。 |
 
 ## 安全、秘密与许可
@@ -189,6 +203,6 @@ python -m hd2bluecoin redeem --token-file $token --confirm-send `
 - **只有测试号**：三活动奖励请求可能被风控/封禁/回收；作者不承担账号或数据后果。
 - **不提交真实材料**：真实 token、生产 keyblock、原始抓包/账号 ID、私有日志都不在本仓。提交前可运行 [`tools/check_hygiene.py`](tools/check_hygiene.py)，它支持 `--secrets` 读取仓外 denylist，但只是启发式护栏。误提交处置见 [SECURITY.md](SECURITY.md)。
 - **便携包与第三方组件**：便携包包含 Python 运行时、Tcl/Tk、cryptography/cffi/bcrypt 等编译组件与 PyInstaller 启动器；对应许可原文在包内 `THIRD_PARTY_NOTICES.txt` 与 `licenses/`。GPLv3 下对外分发衍生二进制时须同时履行对应源码提供等义务；不要打包游戏 exe、真实 keyblock 或他人闭源工具。
-- **未签名/未发布**：0.2.0-rc.1 的本地构建未做代码签名、也没有更新提示或自动更新；通过官方渠道获取并用 SHA-256 核对，是当前唯一的分发校验手段。
+- **未签名/未发布**：0.3.0-rc.1 的本地构建未做代码签名、也没有更新提示或自动更新；通过官方渠道获取并用 SHA-256 核对，是当前唯一的分发校验手段。
 
 本仓是 **GPL-3.0-only**（见 [LICENSE](LICENSE)）。它把作者 MIT 研究仓 [`hd2-signature-lab`](https://github.com/deepseekv41flash/hd2-signature-lab) 中的签名/取块思路改写为独立产品实现，并在本仓以 GPLv3 发布；上游研究仓保持 MIT 和其研究边界不变。GPL 允许收费，也要求分发衍生软件时履行源码提供等义务，不是反商业限制或技术防护。离线测试、冻结冒烟与历史实机结果见 [docs/evidence.md](docs/evidence.md)。
