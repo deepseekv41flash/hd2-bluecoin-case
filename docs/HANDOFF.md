@@ -4,7 +4,7 @@
 >
 > **仓库**：<https://github.com/deepseekv41flash/hd2-bluecoin-case>，默认分支 `main`，PUBLIC，`GPL-3.0-only`
 >
-> **功能基线提交**：`717da121094cd3ad1e4e47615bcded1fefd92cc0`（`feat: add portable bundle and thin Tk GUI`）；本交接档在该提交之后单独提交
+> **功能基线提交**：`717da121094cd3ad1e4e47615bcded1fefd92cc0`（`feat: add portable bundle and thin Tk GUI`）；后续 `e0d451f92f3481e68267b9543a9531953ad3b89f` 仅修正 CI 下 Windows 8.3 短路径的单元测试断言，无功能改动；本交接档在功能提交之后单独维护
 >
 > **版本与形态**：`0.2.0-alpha.1`，Python 3.11+ / Windows CLI + Tkinter/ttk 单窗口 GUI + PyInstaller onedir 便携包（本地构建）。**尚未代码签名、尚未发布 GitHub Release、尚无自动更新**
 
@@ -132,6 +132,7 @@ python -m hd2bluecoin cleanup
 - 新增 5 项 GUI mock 流程：Tk withdrawn，抓取→预演→确认→结果与诊断、armed 取消/关窗、清理失败重试、清理按钮确认；“默认否”的确认通过 mock askyesno 断言。
 
 **冻结包离线冒烟（2026-12-29，本轮本地）**：见 [evidence §3](evidence.md)。要点：CLI `--version`=`hd2-bluecoin 0.2.0-alpha.1`；不同 cwd 合成 dry-run 退出 0 且脱敏；`--delay 31` 退出 2；`capture --out <bundle>` 退出 2 不创建文件；CLI/GUI 两 exe 的 `--internal-privileged-helper` 校验路径退出 1 并写预期错误 JSON；windowed GUI 初始化冒烟 `{ok:true, app_version, phase:"start", system_level:"ready"}`；ZIP 解压后 version+dry-run 通过；包内含许可/第三方声明/BUILD_INFO。**没有运行真实 capture/redeem/UAC，也没有真实 hosts/证书改动。**
+本次最终本地构建基于提交 `e0d451f92f3481e68267b9543a9531953ad3b89f`、工作树干净时完成：ZIP 16.7 MiB / 980 个条目，SHA-256 `fc1d3f6cc5516426899327c5d7600ac405564d265bce1e13ad89d0259fdf10b7`（`SHA256SUMS.txt` 同值；`dist/` 被忽略、不入库；之后只再有文档提交）。GitHub Actions `checks` 在该提交上通过（unit tests / compileall / hygiene / whitespace）。
 
 **未验证**：
 - **冻结 exe / GUI 的真实实机链**（UAC 允许与取消、armed 后重启、抓包成功清理、可选发送一条 pass）；0.1.0 的 live 结果早于本版编排改动，本轮未重跑。
