@@ -38,7 +38,10 @@ from .proxy import CRLServer, CaptureProxyError, CaptureProxyServer
 
 # After hosts and CA trust are restored, existing game connections remain on
 # the local relay until the peer closes them or this bounded window ends.
-DEFAULT_DRAIN_SECONDS = 10.0
+# 60s covers the game's launch/login bootstrap: with only 10s, a 2026-12-30
+# frozen-CLI live run still hit Error 7 after the intro; 60s reached the ship
+# UI without an error and stayed connected.
+DEFAULT_DRAIN_SECONDS = 60.0
 
 
 class CaptureError(RuntimeError):

@@ -7,7 +7,7 @@
 - **Windows x64 便携包（onedir ZIP，无需安装 Python/Git）**：图形界面 `HD2 BlueCoin Case.exe` + 命令行 `hd2-bluecoin.exe` 共用 `_internal/`。当前由 [`tools/build_portable.py`](tools/build_portable.py) 本地构建；**尚未发布 GitHub Release，未做 Authenticode 签名**。
 - **源码 / pip 安装**：`python -m hd2bluecoin ...` 保留给自动化、高级用户与测试；也可 `python -m hd2bluecoin.gui` 或安装后的 `hd2-bluecoin-gui`。
 
-> **版本状态（0.3.0-rc.1，2026-12-30）**：在 0.2.0-rc.1 的结构化抓包/薄 GUI/便携包基础上，本版加入受控多轮重复发包与抓包后 TLS 优雅关闭。源码 live 已验证：① 抓包排空并在宽限期后发送 TLS `close_notify`，`graceful_closed=2 force_closed=0`，CUA 截图显示游戏正常进入飞船界面（此前仅排空到期硬切会复现 Error 7/56 类断连）；② 同一 token 跨独立 CLI 进程复用，多轮 6/6 条 HTTP 200 / `SignatureValid` / rewarded；③ 自有测试号顺序请求实测：连续 9 条成功后第 10 条返回 HTTP 429，空闲约 69–75 秒后恢复，因此多轮默认轮间冷却定为 25 秒、遇 429 立即停止且不重试。**仍未做**：无 Python 干净 VM 手工全流程、真实鼠标逐按钮点击（CUA 对 GUI 访问授权超时；GUI live 由自测控制器自动回答确认框）、代码签名、GitHub Release 或自动更新。详见 [docs/evidence.md](docs/evidence.md) §7；历史 0.2.0 记录见 §5。
+> **版本状态（0.3.0-rc.1，2026-12-30）**：在 0.2.0-rc.1 的结构化抓包/薄 GUI/便携包基础上，本版加入受控多轮重复发包与抓包后连接收尾。源码 live：① 同一 token 跨独立 CLI 进程复用，多轮 6/6 条 HTTP 200 / `SignatureValid` / rewarded；② 自有测试号顺序请求实测：连续 9 条成功后第 10 条 HTTP 429，空闲约 69–75 秒后恢复，因此多轮默认轮间冷却定为 25 秒、遇 429 立即停止且不重试；③ 抓包收尾先排空 + TLS `close_notify`，但 10 秒宽限在冻结 CLI 实机仍在过场后出现 `Error: 7`（宽限不够覆盖启动/登录）；改为 **60 秒默认宽限**后，源码实机 `waited=61.077s graceful_closed=2 force_closed=0`，CUA 截图显示游戏已进入飞船且 20 秒后仍稳定。**仍未做**：无 Python 干净 VM 手工全流程、真实鼠标逐按钮点击（CUA 对 GUI 访问授权超时；GUI live 由自测控制器自动回答确认框）、代码签名、GitHub Release 或自动更新。详见 [docs/evidence.md](docs/evidence.md) §7；历史 0.2.0 记录见 §5。
 >
 > **高风险、仅测试账号。** 本工具会临时更改系统 hosts 与本机根证书信任（正常退出/超时会自动恢复），也会让服务器向当前账号发放奖励；可能违反游戏服务条款并导致封号、奖励回收或其他账号处置。作者只在**自有测试账号**上实测。不要在主账号、别人的账号或生产环境运行。本项目与 Arrowhead Game Studios、Sony Interactive Entertainment 或 Steam 无关，未获其认可。
 
@@ -59,7 +59,7 @@ python tools/build_portable.py
 2. 双击 `HD2 BlueCoin Case.exe`。启动状态卡会只读检查：是否留有上次抓取 state、hosts 是否有冲突映射、根存储是否有本工具临时 CA。有遗留会先引导点“清理残留”。
 3. 点击**开始抓取会话**，UAC 弹窗选择“是”。界面说明会临时修改 hosts 与受信任根存储；界面持续显示阶段，并有“取消抓取并恢复网络”。
 4. 界面显示**已就绪**后，按提示：若游戏在运行先完全退出 → 点“打开游戏（Steam）”（或自己从 Steam 重启）→ 登录你自己的测试账号并进入大厅/游戏等待。`打开游戏（Steam）` 与 CLI 的 `--launch-game` 使用同一 Steam URI；该分支已在 2026-12-30 的冻结 CLI/GUI 实机验证中通过（GUI 部分由自测控制器调用同一按钮处理函数，不是手工鼠标点击）。
-5. 成功后状态显示 hosts 已还原、临时 CA 已移除、本地中继已排空/停止（现有连接在 10 秒宽限内继续转发，到期由 TLS `close_notify` 收尾）；随后自动读取本机游戏 exe 生成预演。读取失败时可手动选择 `bin\helldivers2.exe`；版本布局不匹配时会明确提示尚未适配，不会发送请求。
+5. 成功后状态显示 hosts 已还原、临时 CA 已移除、本地中继已排空/停止（现有连接在 **60 秒**宽限内继续转发，到期由 TLS `close_notify` 收尾；这一步会让抓包等待最多约 1 分钟以覆盖游戏启动/登录）；随后自动读取本机游戏 exe 生成预演。读取失败时可手动选择 `bin\helldivers2.exe`；版本布局不匹配时会明确提示尚未适配，不会发送请求。
 6. 预演页显示打码会话（长度 36 + sha8）、三个活动顺序与规则，以及“同一会话连续发送”设置：轮数 1–20、轮间冷却 0–300 秒（默认 1 轮 / 25 秒）。点击**确认发送（按上方轮数）**后还会弹出一个**默认“否”**的确认框；多轮时确认框显示总请求数、冷却合计与限流风险；确认前不联网。
 7. 结果页逐项显示轮次、HTTP、HashStatus、accepted、rewarded、`mixId × amount` 与首败/空奖励/HTTP 429 即停的原因；多轮发送中可点“停止后续轮次”，不会自动重试或补发。停止后当前一轮完成即止。“完成”会清除内存里的会话与签名材料。
 8. **“清理残留”始终在底部**：清理会验证并还原 hosts、移除临时 CA、停止本地服务；清理未完成前窗口会阻止直接退出（关窗会先尝试取消并清理）。
@@ -115,7 +115,7 @@ python -m hd2bluecoin capture --out $token --launch-game --timeout 180
 6. 先执行提权 `disarm`：移除 `# hd2-bluecoin-case` hosts 行并验证没有活动映射，再删除临时 CA 信任；只有 hosts 验证干净后才停中继并删私有证书/状态。**如果 hosts 无法恢复，中继会故意保持运行，避免游戏 API 变成无监听的连接黑洞**；按提示重试 `cleanup`。0.2.0 起，如果 UAC 根本未启动（`ElevationNotStarted`）且 hosts 经独立复核仍干净，会跳过多余的第二次清理 UAC；其余情况仍保守重试清理。
 7. 成功后显示 token 长度与 sha8，并把 36 字符 UUID 写入 `--out`（默认 `%LOCALAPPDATA%\HD2BlueCoinCase\session_token.txt`）。`--out` 不允许位于源码仓库、冻结安装目录或其 `_internal` 资源目录内。
 
-> **抓包后游戏断连的修复**：0.2.0-rc.1 及更早版本在停止中继时会切断游戏仍持有的 TLS 连接，曾出现 `Error 56`（本次仅加“排空后硬切”还复现了同类 `Error 7`）。0.3.0-rc.1 先关闭监听并让在途隧道继续转发至 10 秒宽限期，到期先用 TLS `close_notify` 有界收尾，再回收仍未结束的连接；源码 live 中 `graceful_closed=2 force_closed=0`，CUA 截图确认游戏正常进入飞船界面。通用传输错误仍可能来自上游/跨境链路；若遇到，请先确认 hosts/CA/443 已恢复，再 Retry/稍等，抓到的 token 不受影响。
+> **抓包后游戏断连的缓解与边界**：0.2.0-rc.1 及更早版本在停止中继时会切断游戏仍持有的 TLS 连接，曾出现 `Error 56`；本次只加“排空后硬切”复现同类 `Error 7`，10 秒宽限 + TLS `close_notify` 在源码一次成功、冻结 CLI 一次仍失败（过场后 Error 7），说明 10 秒太短。0.3.0-rc.1 默认宽限改为 **60 秒**：先关闭监听并让在途隧道继续转发至宽限期，到期用 TLS `close_notify` 有界收尾；源码实测 `waited=61.077s graceful_closed=2 force_closed=0`，游戏进入飞船并保持稳定。通用传输错误仍可能来自上游/跨境链路；若仍遇到，请先确认 hosts/CA/443 已恢复，再 Retry/稍等；抓到的 token 不受影响。
 
 可选参数：`--listen-ip <非回环IPv4>` 显式指定本机监听地址；`--crl-port <N>` 指定 CRL 端口；`--timeout <5..1800>` 等待时间；`--launch-game` 启动 Steam URI。`capture`/`redeem` 现在也支持编程式进度与协作取消（见 `capture_session()`），CLI 行为不变。
 
@@ -150,7 +150,7 @@ python -m hd2bluecoin redeem --token-file $token --passes 3 --confirm-send --out
 
 **0.3.0-rc.1 实机（2026-12-30，作者自有测试号）**：
 
-- **Error 56 修复验证**：源码抓包加入优雅排空 + TLS `close_notify` 后日志为 `waited=11.379s graceful_closed=2 force_closed=0`，hosts/CA/端口/capture state 全干净；CUA 截图确认游戏进入飞船主界面、无 Error 弹窗。对照实验（只排空、到期硬切）仍出现 `Error 7 / communicate with our server`。
+- **Error 56 / Error 7 连接收尾验证**：只排空到期硬切（10s）→ 启动阶段 Error 7；10s + TLS `close_notify` 源码实机一次成功，但 10s 冻结 CLI 实机过场后仍 Error 7；`drain_seconds=60` 源码实机日志 `waited=61.077s graceful_closed=2 force_closed=0` 并进入飞船主界面，结束后再等 20 秒仍稳定无错误。最终默认改为 60 秒。
 - **同一抓包重复发包**：同一私有 token 跨多个独立 CLI 进程复用；`--passes 2 --pass-interval 5` 与最终默认 `--passes 2`（25 秒冷却）均为 2/2 轮、6/6 条 HTTP 200 / `SignatureValid` / rewarded；每轮仍重新签名。
 - **限流实测**：两个独立周期均为连续 **9 条成功**后下一条 HTTP 429（空 body、无 `Retry-After`；`HashStatus: SignatureValid` 但状态码非 200，故未计为 accepted/rewarded）；首个 429 后程序立即停止、未重试。空闲约 **69–75 秒**后单请求恢复 200/rewarded。默认轮间冷却因此取 25 秒；精确限流窗口/并发行为未确定。完整数据见 [docs/evidence.md](docs/evidence.md) §7。
 
@@ -184,7 +184,7 @@ python -m hd2bluecoin redeem --token-file $token --passes 3 --confirm-send --out
 | 观察 | 含义 | 处理 |
 |---|---|---|
 | `capture` 成功并恢复干净 | hosts/CA/中继已清理；token 只在内存（GUI）或私有文件（CLI）。 | 可继续预演/确认 `redeem`。 |
-| `capture` 结束后游戏弹 `Error 56` / `communicate with our server` | 0.3.0 起已用排空 + TLS `close_notify` 修复此前抓包收尾切断连接的问题（源码 live 无错误）；若仍出现，也可能是上游/跨境链路偶发，Error 56 本身不是 hosts/CA 残留判据 | 先确认 hosts/CA/端口已恢复；点 **Retry** 或稍等，持续则重启游戏。抓到的 token 不受影响。 |
+| `capture` 结束后游戏弹 `Error 56` / `communicate with our server` | 0.3.0 默认 60 秒排空 + TLS `close_notify`（10 秒曾实测仍失败）；若仍出现，也可能是上游/跨境链路偶发或登录阶段连接异常，Error 56/7 本身不是 hosts/CA 残留判据 | 先确认 hosts/CA/端口已恢复；点 **Retry** 或稍等，持续则重启游戏。抓到的 token 不受影响。 |
 | `capture` 超过 timeout 未见 token | 游戏没走中继（旧 keep-alive 连接仍在直连、未登录、未产生新连接等） | 按设计已自动恢复 hosts/CA/中继。重新抓取后在 armed 状态重启/登录游戏。GUI 的提示同此。 |
 | `hosts cleanup failed` / `hosts_cleanup_failed` | 提权恢复未验证；中继故意保留避免黑洞 | 不要强杀进程；点“清理残留”/重试清理，或在终端用 `cleanup`。GUI 在同一进程清理验证成功后会停止保留的中继。 |
 | `certificate_cleanup_failed` / 根证书移除未验证 | hosts 已恢复、中继已停，但 CA 可能仍在根存储 | 点“重试清理”；检查安全软件是否拦截证书存储。 |

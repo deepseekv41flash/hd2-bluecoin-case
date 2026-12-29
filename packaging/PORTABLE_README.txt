@@ -41,14 +41,14 @@ token、X-Signature、请求字段、账号 ID、原始响应或 keyblock。
 • 奖励由服务器决定：不保证数量、重复领取、余额持久化或未来仍可用。
 • 需要本机 443 端口与一个本地 CRL 端口空闲；不要与其他改 hosts / 证书存储的
   代理、加速器或抓包工具同时使用。
-• 0.3.0 起抓包收尾会先排空既有连接，到期用 TLS close_notify 优雅关闭；
-  源码 live 已无 Error 56/7。若仍遇到通用传输错误，先确认 hosts、CA 与端口
+• 0.3.0 起抓包收尾会先排空既有连接最多 60 秒，再用 TLS close_notify 优雅关闭；
+  10 秒宽限在冻结实机仍出现 Error 7，60 秒源码实测进入飞船且稳定；若仍遇到通用传输错误
   已恢复，再 Retry / 稍等 / 重启游戏；该提示本身不是清理失败的判据。
 • 当前构建面向 build 47662 的签名材料布局；游戏更新后可能报“不兼容”。
 • 本构建未做代码签名。Windows SmartScreen 或安全软件可能提示未知发布者；
   请只从项目官方仓库的 Releases 获取，并用 SHA256SUMS.txt 核对校验值。
-• 0.3.0-rc.1 实机记录（自有测试号）：源码 capture 排空并 close_notify 后
-  graceful_closed=2 / force_closed=0，CUA 截图确认游戏进入飞船界面无断连；
+• 0.3.0-rc.1 实机记录（自有测试号）：源码 capture 60 秒排空并 close_notify 后
+  waited=61.077s / graceful_closed=2 / force_closed=0，CUA 截图确认游戏进入飞船且稳定；
   同一 token 跨进程复用，2 轮默认 25 秒冷却 6/6 条 HTTP 200/SignatureValid/
   rewards。顺序探测显示连续 9 条成功后第 10 条 HTTP 429，空闲约 69–75 秒后恢复；
   默认冷却 25 秒、遇 429 立即停止不重试。详细聚合数据见 docs/evidence.md §7。

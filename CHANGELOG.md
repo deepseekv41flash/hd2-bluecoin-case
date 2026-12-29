@@ -13,9 +13,11 @@
 
 ### Fixed
 
-- **抓包后的 Error 56 连接中断**：`CaptureProxyServer.stop(grace=10)` 先关闭监听、停止接收新连接，让已接受的游戏 TLS 隧道在宽限期内继续双向转发；到期后不再直接硬切，而是让 relay 线程退出循环，向游戏与上游发送 TLS `close_notify` 并在限定时间内等待关闭；只有仍未结束的连接才硬关闭。收尾顺序仍是 hosts 验证干净 → 移除临时 CA → 停中继。
+- **抓包后的 Error 56 连接中断（部分修复，默认宽限调为 60 秒）**：`CaptureProxyServer.stop(grace=60)` 先关闭监听、停止接收新连接，让已接受的游戏 TLS 隧道在宽限期内继续双向转发；到期后不再直接硬切，而是让 relay 线程退出循环，向游戏与上游发送 TLS `close_notify` 并在限定时间内等待关闭；只有仍未结束的连接才硬关闭。收尾顺序仍是 hosts 验证干净 → 移除临时 CA → 停中继。实测表明 10 秒宽限仍不够覆盖游戏启动/登录阶段；调到 60 秒后本次进入飞船并保持稳定。
   - 2026-12-30 源码实机 A（仅排空、到期硬切）：`drained=False waited=10.003s force_closed=2`；CUA 截图显示启动阶段 `Error: 7 / communicate with our server`。说明只等待、不优雅关 TLS 不够。
-  - 同日晚些时候源码实机 B（加入 `close_notify`）：`drained=False waited=11.379s graceful_closed=2 force_closed=0`，独立检查 hosts/CA/443/8080/capture state 干净；CUA 截图显示游戏进入飞船主界面、无 Error 弹窗。
+  - 源码实机 B（10 秒宽限 + `close_notify`）：`drained=False waited=11.379s graceful_closed=2 force_closed=0`，独立检查干净；CUA 截图显示游戏进入飞船主界面、无 Error 弹窗（该次为成功样本）。
+  - 冻结 CLI 实机 C（同 10 秒宽限、同 close_notify，`0.3.0-rc.1` 中间构建）：`waited=11.713s graceful_closed=2 force_closed=0`，清理也干净；但游戏在过场结束后仍显示 `Error: 7 / communicate with our server`。**因此 10 秒 + close_notify 不能保证消除断连。**
+  - 源码实机 D（仅内部 `drain_seconds=60`）：`waited=61.077s graceful_closed=2 force_closed=0`，游戏在同一时间已进入飞船 UI；结束后再等待 20 秒仍保持飞船界面、无 Error。最终默认 `DEFAULT_DRAIN_SECONDS=60`，待最终冻结包复验。
   - relay 的短超时 `recv` 现在把 `BlockingIOError` / `SSLWantReadError` / `SSLWantWriteError` 当作暂时唤醒；用真实 TLS 回环夹具连续压测 30 次转发通过，修复了改造中一度出现的零星丢响应。
 
 ### Changed
