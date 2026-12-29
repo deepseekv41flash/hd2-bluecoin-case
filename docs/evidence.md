@@ -167,6 +167,7 @@
 | 最终默认 `--passes 2`（默认 25s 冷却） | 2/2 轮、6/6 条 rewarded | 两轮均 rewarded：×10；3+3 / 1+1；×100 |
 
 - 三条 `redeem` 都由不同进程执行并各自显式 `--confirm-send`；同一进程内的多轮由 `redeem_passes` 复用同一 token。两者合计说明：token 不是一次性，跨进程/同进程都可继续用，直到新登录会话；这与研究仓 §12.4 的结论一致。
+- **冻结 CLI 多轮**：`0.3.0-rc.1` 中间构建 `df20423` 的 `hd2-bluecoin.exe redeem --passes 2 --confirm-send`（默认 25 秒冷却，client 代码与最终相同）在 180 秒长排空源码抓到的同一 token 上返回 `2/2` 轮、`6/6` 条 HTTP 200 / `SignatureValid` / rewarded（两轮均 ×10、3+3 / 1+1、×100）。证明打包后的 CLI 也能在同一次运行中复用 token 完成多轮。
 - 每轮仍重新生成 `missionId` 等随机字段并重新签名；报告中的 `token_masked` 只含 sha8；所有私密报告仅仓外。奖励数量由服务器决定（同日不同轮中间活动见过 1+1、2+2、3+3），不保证重复领取上限或持久化余额。
 
 ### 7.4 发包频率上限探测（顺序请求）
@@ -189,7 +190,19 @@
 - **默认值决策**：默认单轮不变；多轮默认轮间冷却设为 **25 秒**（低于此值会提示 429 风险）。每轮 3 条约数秒，25 秒冷却使第 4 轮首条距离第 1 轮首条明显超过 75 秒，从而不会在默认多轮路径中持续越过观测到的 9 条上限。**默认策略下 2 轮 live 已通过；未在 live 中跑 4 轮默认路径，亦未测试并发**；服务端未来可能调整。
 - 研究仓 `THIRDPARTY-HD2BLUECOIN-RE-2026-12-05.md` 只记录了第三方把 `rewards:[]` 当作限流信号；本次是本仓首次实测 HTTP 429 的具体数量和恢复窗口，不把旧文档当阈值证据。
 
-### 7.5 未验证 / 限制
+### 7.5 最终 0.3.0-rc.1 冻结构建与 live 复验
 
-- 限流精确窗口、跨账号/跨日/长期稳定性未知；没有并发或无限重试路径，遇到 429 不自动重试。
-- 冻结便携包 0.3.0-rc.1 的构建与最终 live 结果将在本文件末尾补充。GUI 冻结版仍使用 env-gated `LiveTestController` 驱动真实 Tk 主循环，不是手工鼠标点击；真实确认对话框未点击；无 Python 干净 VM、代码签名与 GitHub Release 未做。
+- **最终 ZIP**：`hd2-bluecoin-case-0.3.0-rc.1-windows-x64-portable.zip`，16.7 MiB、980 条目，**SHA-256 `52feaaf1ff1473a9670a3e9eae4f9779f7c001a5a3ca092156e5a6b27bef7d92`**；`BUILD_INFO.txt`：commit `ba7f3804db866595f7dec91357bf283a58f2800b`、`source_tree_dirty: no`、Python 3.13.9、PyInstaller 6.16.0、`code_signing: unsigned`、`live_validated: no (offline smoke only for this frozen build)`。该字段表示构建脚本只做离线冒烟；后续实机结果记录在本节，不改写 ZIP。构建脚本从干净树跑过 111 项 unittest、冻结 CLI `--version`、dry-run/非法输入/仓内 `--out`/双 exe helper 校验/GUI 初始化，以及 ZIP 解压后的版本+dry-run 冒烟。
+- **冻结 CLI 抓包（默认 180 秒宽限）**：解压 ZIP 到干净临时目录；关闭正在运行的游戏后执行 `hd2-bluecoin.exe capture --out <私有文件> --launch-game --timeout 180`。日志：`capture` → `cleanup helper: hosts_clean=True cert_removed=True` → `relay drain: drained=False waited=181.143s graceful_closed=2 force_closed=0` → `cleanup complete`，退出码 0；token 只写入仓外私有文件，随后删除。抓包返回瞬间 CUA 截图显示游戏已在飞船菜单，**等待 20 秒再截图仍在同一飞船菜单、无 Error 弹窗**。
+- **冻结 CLI 重复发包**：`0.3.0-rc.1` 中间构建 `df20423`（client 代码与最终相同）用 `--passes 2 --confirm-send`（默认 25 秒冷却）在 180 秒长排空源码抓到的同一 token 上得到 2/2 轮、6/6 条 HTTP 200/`SignatureValid`/rewarded；最终 ZIP 的同一能力由下面冻结 GUI 的 2 轮 live 再次覆盖。
+- **冻结 GUI 全链（最终 ZIP，env-gated `LiveTestController`，非真实鼠标）**：私有外部 runner 以 `HD2_BLUECOIN_GUI_LIVE_PASSES=2`、`HD2_BLUECOIN_GUI_LIVE_PASS_INTERVAL=25` 启动解压后的 `HD2 Blue Coin Case.exe`，由真实 Tk 主循环和同一批处理函数驱动：初始 `app_version=0.3.0-rc.1`、phase start → 开始抓取 → armed(1.79s) → runner 优雅关闭旧游戏并写 gate → GUI 的 Steam 打开游戏处理函数(7.68s) → 自动抓包/排空 → 预演 → 自动确认(232.2s) → 结果(269.4s) → 重置(269.84s) → done(270.0s)，退出码 0。
+  - `capture_outcome`: `hosts_clean=true, cert_removed=true, elapsed_seconds=231.358, drain_complete=true, drain_seconds=181.44, drain_graceful_closed=1, drain_force_closed=0, token_length=36, token_sha8=589213ab`。
+  - `report`: `ok=true, passes_requested=2, passes_completed=2, pass_interval_seconds=25.0, requests_sent=6, activity_total=6, stopped_reason=null, rate_limited=false, cancelled=false`；6 条均 200/`SignatureValid`/accepted/rewarded：第一轮 ×10、2+2、×100；第二轮 ×10、1+1、×100（rewards 由服务器决定）。
+  - `token_cleared=true`、`warnings=[]`、`system_level_after_reset=ready`；状态 JSON 仅含 `token_sha8`、聚合/白名单报告，不含 token、签名或请求正文。结束后 CUA 截图仍在飞船菜单、无 Error；独立只读检查 `inspect_system_status()` 为 ready，443/8080/18080/28080/38080/48080 无监听，capture state 不存在，私有 session token 文件为空；游戏进程仍在运行。
+  - GUI 实机仍由环境变量门控控制器自动回答确认框，不是真鼠标点击；中途一次 GUI 启动失败是外部私有 runner 的 `logs` 目录不存在（截图错误为 `gui-live_test.py _write` 写状态路径失败），创建目录后同一最终 EXE 正常完成；不是产品崩溃。
+
+### 7.6 未验证 / 限制
+
+- 限流精确窗口、跨账号/跨日/长期稳定性未知；没有并发或无限重试路径，遇到 429 不自动重试；默认25s多轮未做4轮 live（仅2轮 live 通过），服务端可能变更。
+- 180 秒宽限在本次源码与最终冻结 CLI/GUI live 中均让游戏稳定进入飞船；但它只是覆盖本次启动/登录耗时的窗口，若机器或服务更慢仍可能不足。Error 56/7 的通用传输错误也可能来自上游/跨境链路，不能承诺永不出现。
+- 真实鼠标/键盘逐按钮点击与真实确认对话框点击未做；无 Python 干净 VM 手工走查未做；代码签名、GitHub Release、自动更新未做。

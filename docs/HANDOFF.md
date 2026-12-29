@@ -23,11 +23,11 @@
 - **限流实测（自有测试号，顺序请求）**：两个独立周期均为连续 **9 条成功**后下一条 HTTP 429；429 空 body、无 Retry-After，仍带 `HashStatus: SignatureValid`，但因状态非 200 判 `accepted=false`。空闲约 **69–75 秒**后单请求恢复 200。默认冷却改为 25 秒并加低于默认的风险提示；429 当前运行立即停、不重试。精确窗口/并发行为未测。详见 evidence §7.4。
 - **relay 稳定性修复**：改造中加入短 `recv` 超时后发现 `BlockingIOError` 偶发未被捕获导致真实回环测试丢响应；把 `BlockingIOError/SSLWantReadError/SSLWantWriteError` 视为暂时唤醒，30 次真实 TLS 循环 30/30 通过。`RELAY_POLL_SECONDS=0.5`、`TLS_CLOSE_NOTIFY_TIMEOUT=0.75`、`GRACEFUL_STOP_WAIT_SECONDS=2.5`。
 - **测试**：111 项离线 unittest 通过（0.2.0 的 95 + 16 项新增：TLS 排空/close_notify、重复轮次/429/取消/校验、GUI 模型与多轮流程等）；`compileall` 通过。`_dispose_root` 的线程等待/gc 保护不可删。
-- **文档/版本**：`0.3.0-rc.1`；README / SECURITY / evidence §7 / CHANGELOG / PORTABLE_README 已同步。最终便携构建与冻结 live 记录见本段末与 evidence §7.5。
+- **文档/版本**：`0.3.0-rc.1`；README / SECURITY / evidence §7 / CHANGELOG / PORTABLE_README 已同步。最终便携构建：commit `ba7f3804db866595f7dec91357bf283a58f2800b`（clean tree），ZIP SHA-256 `52feaaf1ff1473a9670a3e9eae4f9779f7c001a5a3ca092156e5a6b27bef7d92`，未签名。最终冻结 CLI `capture`（默认180s）：`waited=181.143s graceful_closed=2 force_closed=0`，CUA 返回时及20s后均飞船菜单无 Error；最终冻结 GUI env-gated live（2轮/25s）：`drain_seconds=181.44 graceful_closed=1 force_closed=0`，2/2轮 6/6条 rewarded、`token_cleared=true`、退出0、状态 ready。详见 evidence §7.5。
 
 ### 维护要点
 
-- 不要退回 `stop` 到期直接 `shutdown(SHUT_RDWR)`；游戏会把硬断 TLS 显示成 Error 56/7。宽限期结束前的 `_stop` 触发只让 relay 循环退出，真正发 `close_notify` 在 `_handle_client`/`_graceful_tls_shutdown`。**宽限期不要改回 10/60 秒**：二者均在实机过场后报 Error 7；180 秒是本次源码实测成功值，如启动变慢需重新评估。
+- 不要退回 `stop` 到期直接 `shutdown(SHUT_RDWR)`；游戏会把硬断 TLS 显示成 Error 56/7。宽限期结束前的 `_stop` 触发只让 relay 循环退出，真正发 `close_notify` 在 `_handle_client`/`_graceful_tls_shutdown`。**宽限期不要改回 10/60 秒**：二者均在实机过场后报 Error 7；180 秒已在源码、最终冻结 CLI 与冻结 GUI live 中通过，如启动变慢需重新评估。
 - 不要为修 relay 丢响应把 `BlockingIOError`/`SSLWant*` 从 recv 的暂时唤醒列表删除；同时保留现有 `scan` 只在 `client_to_upstream` 明文侧进行、不落正文。
 - 发包默认值由实测决定：默认 1 轮；多轮默认 25 秒冷却。CLI 允许显式 0 冷却（为探测/高级用户）但会打印 429 风险；GUI 低于 25 秒在确认框警告。服务端若调整限流，需重测后再改默认，不能承诺永久。
 - 研究仓仍无 429 阈值证据；`THIRDPARTY...md` 第 196 行只提到 `rewards:[]` 是第三方识别限流的方式。本轮数据仅写在本仓 evidence §7。

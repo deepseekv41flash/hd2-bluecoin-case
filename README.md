@@ -9,6 +9,8 @@
 
 > **版本状态（0.3.0-rc.1，2026-12-30）**：在 0.2.0-rc.1 的结构化抓包/薄 GUI/便携包基础上，本版加入受控多轮重复发包与抓包后连接收尾。源码 live：① 同一 token 跨独立 CLI 进程复用，多轮 6/6 条 HTTP 200 / `SignatureValid` / rewarded；② 自有测试号顺序请求实测：连续 9 条成功后第 10 条 HTTP 429，空闲约 69–75 秒后恢复，因此多轮默认轮间冷却定为 25 秒、遇 429 立即停止且不重试；③ 抓包收尾用排空 + TLS `close_notify`：10 秒和 60 秒宽限均曾在冻结/源码实机过场后出现 `Error: 7`，说明不够覆盖启动/登录；最终 **180 秒默认宽限**在源码实机 `waited=181.105s graceful_closed=1 force_closed=0`，CUA 截图显示游戏已在飞船菜单且 20 秒后仍稳定。**仍未做**：无 Python 干净 VM 手工全流程、真实鼠标逐按钮点击（CUA 对 GUI 访问授权超时；GUI live 由自测控制器自动回答确认框）、代码签名、GitHub Release 或自动更新。详见 [docs/evidence.md](docs/evidence.md) §7；历史 0.2.0 记录见 §5。
 >
+> **最终冻结包（commit `ba7f380`，ZIP SHA-256 `52feaaf1ff1473a9670a3e9eae4f9779f7c001a5a3ca092156e5a6b27bef7d92`，未签名）**：构建时 111 项测试与冻结离线 smoke 通过。冻结 CLI `capture --launch-game`（默认 180 秒）：`waited=181.143s graceful_closed=2 force_closed=0`，CUA 返回时与 20 秒后均为飞船菜单、无 Error；冻结 GUI 的 env-gated live 以 2 轮/25 秒冷却完成：`drain_seconds=181.44, graceful_closed=1, force_closed=0`，`hosts_clean/cert_removed/drain_complete=true`，2/2 轮 6/6 条 HTTP 200/`SignatureValid`/rewarded，`token_cleared=true`、warnings 空、退出码 0、清理后状态 ready。
+>
 > **高风险、仅测试账号。** 本工具会临时更改系统 hosts 与本机根证书信任（正常退出/超时会自动恢复），也会让服务器向当前账号发放奖励；可能违反游戏服务条款并导致封号、奖励回收或其他账号处置。作者只在**自有测试账号**上实测。不要在主账号、别人的账号或生产环境运行。本项目与 Arrowhead Game Studios、Sony Interactive Entertainment 或 Steam 无关，未获其认可。
 
 ## 它做什么、不做什么

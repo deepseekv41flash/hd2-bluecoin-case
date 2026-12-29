@@ -32,11 +32,12 @@
 - **源码 live（作者自有测试号，用户明确授权）**：同一 token 文件跨多个独立 CLI 进程复用；2 轮（轮间 5 秒）6/6 条均 HTTP 200 / `SignatureValid` / rewarded；改用最终默认策略的 2 轮（默认 25 秒）6/6 条同样全部 rewarded（中间活动数量由服务器返回，见 evidence §7）。
 - **频率上限探测（顺序请求）**：两个独立周期都在 **9 条成功请求后，下一条收到 HTTP 429**；429 无 body/无 `Retry-After`，`HashStatus: SignatureValid` 但状态码非 200，因此 `accepted=false, rewarded=false`，程序立即停止且未重试。停止并空闲约 **69–75 秒**后，下一条单请求恢复 200。详见 [docs/evidence.md](docs/evidence.md) §7。
 - 以上为自有测试号、当前时间窗口内的观测；服务端精确算法/其他账号/长期行为未知。
+- **最终冻结构建 `0.3.0-rc.1`（commit `ba7f380`，ZIP SHA-256 `52feaaf1ff1473a9670a3e9eae4f9779f7c001a5a3ca092156e5a6b27bef7d92`，未签名）**：构建时 111 项 unittest、冻结 CLI/GUI 离线冒烟与解压后 dry-run 通过。冻结 CLI `capture --launch-game` 默认 180 秒宽限：`waited=181.143s graceful_closed=2 force_closed=0`，CUA 截图在返回时及 20 秒后均为飞船菜单无 Error；冻结 GUI env-gated live 以 2 轮/25 秒冷却完成：`drain_seconds=181.44, graceful_closed=1, force_closed=0`，`capture_outcome` hosts_clean/cert_removed/drain_complete 全 true，报告 2/2 轮、6/6 条 HTTP 200/SignatureValid/rewarded，`token_cleared=true`、warnings 空、退出码 0，清理后状态 ready。冻结 CLI（中间构建 `df20423` 同 client）也以 `--passes 2` 得到 6/6 rewarded。
 
 ### Limits
 
 - 仅自动测试了顺序请求与并发为 0 的路径；未实现并发、无限重试或自动重试 429。精确的限流窗口非公开协议，不能视为永久上限；服务端可能调整。
-- GUI 多轮路径的离线/mock 测试与源码 live 通过；冻结 GUI 多轮及最终便携包校验值见 evidence §7 的最终记录。仍未做真实鼠标点击、手工确认对话框点击、无 Python 干净 VM 或代码签名/Release。
+- GUI 多轮路径的离线/mock、源码 live 与最终冻结 GUI 的 2 轮 live（6/6 rewarded）均通过；最终便携包校验值与冻结 live 聚合见 evidence §7.5。仍未做真实鼠标点击、手工确认对话框点击、无 Python 干净 VM 或代码签名/Release。
 
 ## 0.2.0-rc.1 — 2026-12-30
 
