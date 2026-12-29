@@ -51,8 +51,8 @@ CAPTURE_STAGE_TEXT = {
     "stale_cleanup": "先恢复上次遗留的 hosts / 临时证书…",
     "resolving": "解析游戏 API 的真实地址与本机路由…",
     "certificates": "生成本次临时 CA、服务器证书与 CRL…",
-    "starting": "启动本地 CRL 与 TLS 中继…",
-    "arming": "正在请求管理员授权（UAC）——请在弹窗选择“是”。如果没看到弹窗，请检查任务栏。",
+    "starting": "管理员授权完成，正在启动本地 CRL 与 TLS 中继…",
+    "arming": "正在请求管理员授权（UAC）——按需添加最小防火墙放行（仅便携版当前程序、入站 TCP 443），并临时设置 hosts 与本机 CA。请在弹窗选择“是”；如果没看到弹窗，请检查任务栏。",
 }
 
 
@@ -469,7 +469,7 @@ class BlueCoinApp:
             size=10, bg=COLORS["card"], parent=inner, pady=(0, 4),
         )
         self._add(
-            "• 抓取会临时修改系统 hosts，并把本次生成的一次性本地 CA 加入受信任根存储；只弹一次 UAC。结束后会先还原并验证 hosts，再移除 CA，最后停止中继。",
+            "• 抓取借同一次 UAC 完成准备：便携版会为当前 exe 添加最小防火墙放行规则（仅入站 TCP 443，抓包结束后保留）；临时修改 hosts 并信任本次生成的一次性本地 CA。结束后先还原并验证 hosts，再移除 CA，最后停止中继。",
             size=10, bg=COLORS["card"], parent=inner, pady=(0, 4),
         )
         self._add(
@@ -488,7 +488,7 @@ class BlueCoinApp:
         )
         cancel.pack(side="left")
         self._body_refs["cancel_btn"] = cancel
-        self._add("如果 2 秒后没有出现 UAC 弹窗，请检查任务栏；弹出时请选择“是”。", size=10,
+        self._add("如果 2 秒后没有出现 UAC 弹窗，请检查任务栏；弹出时请选择“是”。同一次 UAC 会准备最小防火墙规则，正常情况下不再另弹 Windows 防火墙询问。", size=10,
                   fg=COLORS["muted"], pady=(10, 4))
         self._add("取消会在安全节点生效：仍然先还原 hosts、再移除临时 CA、最后停止中继。", size=9,
                   fg=COLORS["muted"])

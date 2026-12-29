@@ -2,6 +2,24 @@
 
 本项目遵循语义化版本风格的 `X.Y.Z[-alpha.N]`；新功能先进入 alpha，实机验证后转 rc，稳定后转正式版。
 
+## 0.3.0-rc.2 — 2026-12-30
+
+### Fixed
+
+- **消除抓包时反复弹出的 Windows Defender 防火墙询问**：冻结 exe 现在在监听非回环 IPv4:443 **之前**，通过既有的同一次 UAC 提权助手添加一条最小入站放行规则：当前 exe 的绝对路径、TCP 本地端口 443、动作 Allow、`Profile Any`、已启用，显示名 `HD2 BlueCoin Case Capture Relay <路径哈希>`，组 `HD2 BlueCoin Case`。Windows 见到匹配规则后不再为本次监听另弹“是否允许访问网络”；比用户点 Allow 后系统自动生成的 TCP+UDP 全端口规则更窄。
+- **修复触发时序**：`capture.py` 原先先启动 CRL/TLS 中继请求 UAC；现在先生成证书/state，再调用提权助手（防火墙规则 → CA → hosts），成功后父进程才构造并绑定中继。若 arm 后 CRL/中继启动失败，仍走提权 `disarm` 还原 hosts 与 CA 并停止已构造的服务，返回 `services_start_failed`；不会留下半启动状态。arm 失败或 UAC 未启动则不创建任何监听。
+
+### Changed
+
+- **规则范围与生命周期**：只在 `runtime.is_frozen()` 的便携 exe 上创建，源码模式不给 `python.exe` 放行；程序路径只取助手自身已解析的 `sys.executable`，不从 state/命令行读取任意目标。助手创建前后校验规则数量、程序与端口，arm 内后续步骤失败时尽力删除本次新增规则。正常 `disarm`/`cleanup` **有意保留**该规则（删除发生在中继仍可能排空 180 秒之前）；同一目录 CLI/GUI 各自一条，旧解压路径规则不自动删除。管理员可用 `Get-NetFirewallRule -Group 'HD2 BlueCoin Case' | Remove-NetFirewallRule` 清理本产品组。
+- **调研结论（不照抄不存在的参考实现）**：`hd2-proxy-toolkit` 全仓没有防火墙规则/提示处理代码。它曾在本机 5 个 exe 路径触发 Windows 自动放行（注册表原始规则为 `TCP Query User…` / `UDP Query User…`，`Defer=User`，Profile=Public）；常用路径此前已允许，所以后来不再问。本产品的多个旧路径也有同类自动规则；换版本/解压路径会更频繁触发。
+- GUI 抓取阶段/准备说明与 `services_start_failed` 错误说明、CLI capture/cleanup 帮助同步；版本号升至 `0.3.0-rc.2`。README、SECURITY、PORTABLE_README 增加规则范围、保留原因、查看/移除命令及源码跳过边界。
+- 离线测试由 111 项增至 **123 项**：新增非冻结跳过、冻结仅针对已解析 exe 的窄脚本/环境/失败清理、规则名稳定性与前缀校验、PowerShell 参数、arm 顺序与失败回滚；抓包新增“helper arm 先于 CRL/代理启动”、arm 失败不启服务、arm 后代理/CRL 启动失败仍 disarm 且不保留服务、防火墙日志语义等用例。
+
+### Validation
+
+- 离线：123 项 unittest、`compileall`、仓库 hygiene 与 `git diff --check` 通过；不访问真实网络、不弹 UAC。冻结实机的防火墙规则/无额外询问/清理验证记录见 [docs/evidence.md](docs/evidence.md) §8（完成后补充）。
+
 ## 0.3.0-rc.1 — 2026-12-30
 
 ### Added

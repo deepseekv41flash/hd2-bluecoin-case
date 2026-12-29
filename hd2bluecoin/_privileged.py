@@ -1,4 +1,4 @@
-"""Elevated-only helper for temporary Root trust and hosts mapping.
+"""Elevated-only helper for temporary Root trust/hosts mapping and a narrow firewall rule.
 
 Run only through hd2bluecoin.elevation after a UAC prompt. All inputs are
 validated against the product's private capture directory and fixed API host.
@@ -28,10 +28,40 @@ from .hostsfile import (
     system_hosts_path,
 )
 from .paths import capture_home
-from .runtime import HELPER_FLAG
+from .runtime import HELPER_FLAG, is_frozen
 
 _THUMB_RE = re.compile(r"^[0-9A-F]{40}$")
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+FIREWALL_RULE_PREFIX = "HD2 BlueCoin Case Capture Relay"
+FIREWALL_GROUP = "HD2 BlueCoin Case"
+
+# Runs as the already-elevated helper before the relay starts listening.  The
+# rule is deliberately narrow: inbound TCP 443 only, for this one executable.
+# Windows would otherwise show the Defender Firewall 'allow this app' prompt
+# (and remember a much broader all-port TCP+UDP rule if the user clicks Allow).
+_FIREWALL_ADD_SCRIPT = r"""
+$ErrorActionPreference = 'Stop'
+$name = $env:HD2BC_FW_RULE_NAME
+$program = $env:HD2BC_FW_PROGRAM
+$existing = @(Get-NetFirewallRule -DisplayName $name -ErrorAction SilentlyContinue)
+foreach ($r in $existing) { $r | Remove-NetFirewallRule -ErrorAction Stop }
+New-NetFirewallRule -DisplayName $name -Group 'HD2 BlueCoin Case' `
+  -Description 'Allow the local capture relay (TCP 443) for this executable only.' `
+  -Direction Inbound -Action Allow -Protocol TCP -LocalPort 443 `
+  -Program $program -Profile Any -Enabled True | Out-Null
+$rule = @(Get-NetFirewallRule -DisplayName $name -ErrorAction Stop)
+if ($rule.Count -ne 1) { throw 'firewall rule verification failed: expected one rule' }
+$app = $rule[0] | Get-NetFirewallApplicationFilter -ErrorAction Stop
+if ($app.Program -ne $program) { throw 'firewall rule verification failed: program mismatch' }
+$port = $rule[0] | Get-NetFirewallPortFilter -ErrorAction Stop
+if ([string]$port.LocalPort -ne '443') { throw 'firewall rule verification failed: port mismatch' }
+"""
+_FIREWALL_DELETE_SCRIPT = r"""
+$ErrorActionPreference = 'Stop'
+$name = $env:HD2BC_FW_RULE_NAME
+$existing = @(Get-NetFirewallRule -DisplayName $name -ErrorAction SilentlyContinue)
+foreach ($r in $existing) { $r | Remove-NetFirewallRule -ErrorAction Stop }
+"""
 
 
 class PrivilegedError(RuntimeError):
@@ -87,6 +117,70 @@ def _remove_root_ca(thumbprint: str) -> bool:
     if _cert_present(thumbprint):
         raise PrivilegedError("certificate still present after certutil -delstore Root")
     return True
+
+
+def _powershell_exe() -> Path:
+    root = os.environ.get("SystemRoot") or os.environ.get("WINDIR") or r"C:\Windows"
+    return Path(root) / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+
+
+def _run_powershell(script: str, *, extra_env: dict[str, str], timeout: float = 40.0) -> tuple[int, str]:
+    flags = 0x08000000 if os.name == "nt" else 0
+    env = os.environ.copy()
+    env.update(extra_env)
+    try:
+        proc = subprocess.run(
+            [
+                str(_powershell_exe()), "-NoLogo", "-NoProfile", "-NonInteractive",
+                "-ExecutionPolicy", "Bypass", "-Command", script,
+            ],
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout,
+            creationflags=flags, env=env, check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise PrivilegedError(f"Windows Firewall helper could not run PowerShell: {exc}") from exc
+    output = proc.stdout.decode("mbcs" if os.name == "nt" else "utf-8", "replace")
+    return int(proc.returncode), output
+
+
+def _firewall_rule_name(program: str) -> str:
+    normalized = os.path.normcase(os.path.abspath(program))
+    digest = hashlib.sha256(normalized.encode("utf-8")).hexdigest()[:10]
+    return f"{FIREWALL_RULE_PREFIX} {digest}"
+
+
+def _ensure_firewall_rule() -> dict | None:
+    """Pre-authorise only this frozen executable for inbound TCP 443.
+
+    Source runs are skipped on purpose: allowing python.exe would be much
+    broader than allowing the product executable.  Frozen CLI and GUI each get
+    their own path-hashed rule, so alternating them does not undo each other.
+    """
+    if not is_frozen():
+        return None
+    program = str(Path(sys.executable).resolve())
+    if not program.lower().endswith(".exe") or not Path(program).is_file():
+        raise PrivilegedError("firewall rule target is not an existing executable")
+    name = _firewall_rule_name(program)
+    code, out = _run_powershell(
+        _FIREWALL_ADD_SCRIPT,
+        extra_env={"HD2BC_FW_RULE_NAME": name, "HD2BC_FW_PROGRAM": program},
+    )
+    if code != 0:
+        try:
+            _remove_firewall_rule(name)
+        except Exception:
+            pass
+        raise PrivilegedError(f"could not prepare Windows Firewall allow rule ({code}): {out.strip()[:400]}")
+    return {"rule_name": name, "program": program}
+
+
+def _remove_firewall_rule(rule_name: str) -> None:
+    if not isinstance(rule_name, str) or not rule_name.startswith(FIREWALL_RULE_PREFIX + " "):
+        raise PrivilegedError("refusing to remove an unexpected firewall rule name")
+    code, out = _run_powershell(_FIREWALL_DELETE_SCRIPT, extra_env={"HD2BC_FW_RULE_NAME": rule_name})
+    if code != 0:
+        raise PrivilegedError(f"could not remove firewall allow rule ({code}): {out.strip()[:400]}")
 
 
 def _validate_state(state_file: Path) -> dict:
@@ -190,7 +284,11 @@ def _arm(state: dict) -> dict:
     new_bytes = encode_hosts(new_text)
     cert_installed = False
     hosts_touched = False
+    firewall: dict | None = None
     try:
+        # Must exist before the parent binds the relay: Windows prompts at the
+        # first non-loopback listen if no allowing rule matches this exact exe.
+        firewall = _ensure_firewall_rule()
         _install_root_ca(anchor)
         cert_installed = True
         hosts_touched = True
@@ -198,10 +296,14 @@ def _arm(state: dict) -> dict:
         after = decode_hosts(_read_hosts(hosts))
         if not has_our_mapping(after, API_HOST) or len(active_api_mappings(after, API_HOST)) != 1:
             raise PrivilegedError("hosts verification after arm failed")
-        return {
+        result = {
             "ok": True, "action": "arm", "hosts_line": state["hosts_line"],
             "backup": str(backup), "cert_installed": True,
+            "firewall_rule_added": bool(firewall),
         }
+        if firewall:
+            result["firewall_rule_name"] = firewall["rule_name"]
+        return result
     except Exception as exc:
         # Best-effort rollback in reverse order. Never leave a partial arm.
         if hosts_touched:
@@ -212,6 +314,11 @@ def _arm(state: dict) -> dict:
         if cert_installed:
             try:
                 _remove_root_ca(state["_thumbprint"])
+            except Exception:
+                pass
+        if firewall:
+            try:
+                _remove_firewall_rule(firewall["rule_name"])
             except Exception:
                 pass
         if isinstance(exc, PrivilegedError):

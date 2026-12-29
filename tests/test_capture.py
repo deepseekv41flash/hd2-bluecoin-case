@@ -27,6 +27,9 @@ class _FakeCRL:
         owner.crls.append(self)
 
     def start(self):
+        self.owner.order.append("crl.start")
+        if self.owner.crl_start_error is not None:
+            raise self.owner.crl_start_error
         self.started = True
 
     def stop(self):
@@ -44,6 +47,9 @@ class _FakeProxy:
         owner.proxies.append(self)
 
     def start(self):
+        self.owner.order.append("proxy.start")
+        if self.owner.proxy_start_error is not None:
+            raise self.owner.proxy_start_error
         self.started = True
 
     def stop(self, grace=0.0):
@@ -86,6 +92,9 @@ class CaptureFlowTests(unittest.TestCase):
         self.hosts_text = CLEAN_HOSTS
         self.next_token: str | None = None
         self.wait_handler = None
+        self.order: list[str] = []
+        self.proxy_start_error: BaseException | None = None
+        self.crl_start_error: BaseException | None = None
         self.helper_plan: dict[str, list] = {
             "arm": [{"ok": True}],
             "disarm": [{"ok": True, "hosts_clean": True, "cert_removed": True}],
@@ -123,6 +132,7 @@ class CaptureFlowTests(unittest.TestCase):
 
     def _helper(self, action, *, state_file, result_file):
         self.helper_calls.append(action)
+        self.order.append(f"helper:{action}")
         seq = self.helper_plan.get(action, [])
         if not seq:
             raise AssertionError(f"unexpected helper call: {action}")
@@ -152,6 +162,7 @@ class CaptureFlowTests(unittest.TestCase):
         self.assertEqual(result.drain_graceful_closed, 0)
         self.assertNotIn(TOKEN, repr(result))
         self.assertEqual(self.helper_calls, ["arm", "disarm"])
+        self.assertEqual(self.order, ["helper:arm", "crl.start", "proxy.start", "helper:disarm"])
         self.assertEqual(len(self.proxies), 1)
         self.assertTrue(self.proxies[0].started)
         self.assertTrue(self.proxies[0].stopped)
@@ -248,8 +259,9 @@ class CaptureFlowTests(unittest.TestCase):
         self.assertEqual(err.code, "arm_not_authorized")
         self.assertTrue(err.cleanup_complete)
         self.assertEqual(self.helper_calls, ["arm"])
-        self.assertTrue(self.proxies[0].stopped)
-        self.assertTrue(self.crls[0].stopped)
+        self.assertEqual(self.order, ["helper:arm"])
+        self.assertEqual(self.proxies, [])
+        self.assertEqual(self.crls, [])
         self.assertFalse((self.home / "state.json").exists())
         self.assertTrue(any("no cleanup UAC needed" in line for line in self.logs))
 
@@ -268,7 +280,87 @@ class CaptureFlowTests(unittest.TestCase):
         self.assertEqual(err.code, "arm_not_authorized")
         self.assertTrue(err.cleanup_complete)
         self.assertEqual(self.helper_calls, ["arm", "disarm"])
+        self.assertEqual(self.order, ["helper:arm", "helper:disarm"])
+        self.assertEqual(self.proxies, [])
+        self.assertEqual(self.crls, [])
+
+    def test_arm_reported_failure_never_starts_services(self) -> None:
+        self.helper_plan["arm"] = [{"ok": False, "error": "synthetic arm failure"}]
+        with self.assertRaises(capture.CaptureError) as ctx:
+            self._capture()
+        err = ctx.exception
+        self.assertEqual(err.code, "arm_failed")
+        self.assertEqual(err.phase, "arming")
+        self.assertTrue(err.cleanup_complete)
+        self.assertTrue(err.hosts_clean)
+        self.assertTrue(err.cert_removed)
+        self.assertEqual(self.helper_calls, ["arm", "disarm"])
+        self.assertEqual(self.order, ["helper:arm", "helper:disarm"])
+        self.assertEqual(self.proxies, [])
+        self.assertEqual(self.crls, [])
+        self.assertFalse((self.home / "state.json").exists())
+        self.assertFalse((self.home / "certs").exists())
+        self.assertIn("synthetic arm failure", str(err))
+
+    def test_proxy_start_failure_after_arm_rolls_back_hosts_and_ca(self) -> None:
+        self.proxy_start_error = OSError("synthetic relay bind failure")
+        with self.assertRaises(capture.CaptureError) as ctx:
+            self._capture()
+        err = ctx.exception
+        self.assertEqual(err.code, "services_start_failed")
+        self.assertEqual(err.phase, "starting")
+        self.assertTrue(err.cleanup_complete)
+        self.assertTrue(err.hosts_clean)
+        self.assertTrue(err.cert_removed)
+        self.assertIn("synthetic relay bind failure", str(err))
+        self.assertIn("hosts and certificate trust will be restored", str(err))
+        self.assertNotIn("no hosts change was made", str(err))
+        self.assertEqual(self.helper_calls, ["arm", "disarm"])
+        self.assertEqual(
+            self.order, ["helper:arm", "crl.start", "proxy.start", "helper:disarm"]
+        )
+        self.assertEqual(len(self.proxies), 1)
+        self.assertFalse(self.proxies[0].started)
         self.assertTrue(self.proxies[0].stopped)
+        self.assertEqual(self.proxies[0].stop_grace, capture.DEFAULT_DRAIN_SECONDS)
+        self.assertEqual(len(self.crls), 1)
+        self.assertTrue(self.crls[0].started)
+        self.assertTrue(self.crls[0].stopped)
+        self.assertEqual(capture._RETAINED_SERVICES, [])
+        self.assertFalse((self.home / "state.json").exists())
+        self.assertFalse((self.home / "certs").exists())
+        phases = [event.phase for event in self.events]
+        self.assertLess(phases.index("arming"), phases.index("starting"))
+        self.assertEqual(self.events[-1].phase, "error")
+        self.assertEqual(self.events[-1].data.get("code"), "services_start_failed")
+
+    def test_crl_start_failure_after_arm_never_builds_relay_and_disarms(self) -> None:
+        self.crl_start_error = OSError("synthetic CRL start failure")
+        with self.assertRaises(capture.CaptureError) as ctx:
+            self._capture()
+        err = ctx.exception
+        self.assertEqual(err.code, "services_start_failed")
+        self.assertTrue(err.cleanup_complete)
+        self.assertEqual(self.helper_calls, ["arm", "disarm"])
+        self.assertEqual(self.order, ["helper:arm", "crl.start", "helper:disarm"])
+        self.assertEqual(len(self.crls), 1)
+        self.assertFalse(self.crls[0].started)
+        self.assertTrue(self.crls[0].stopped)
+        self.assertEqual(self.proxies, [])
+        self.assertEqual(capture._RETAINED_SERVICES, [])
+        self.assertFalse((self.home / "state.json").exists())
+
+    def test_firewall_rule_result_is_logged_as_narrow_and_persistent(self) -> None:
+        self.next_token = TOKEN
+        self.helper_plan["arm"] = [{
+            "ok": True, "firewall_rule_added": True,
+            "firewall_rule_name": "HD2 BlueCoin Case Capture Relay 0123456789",
+        }]
+        result = self._capture()
+        self.assertEqual(result.token, TOKEN)
+        self.assertTrue(any("inbound TCP 443 only" in line for line in self.logs), self.logs)
+        self.assertTrue(any("kept after capture" in line for line in self.logs), self.logs)
+        self.assertEqual(self.helper_calls, ["arm", "disarm"])
 
     def test_hosts_cleanup_failure_keeps_relay_and_retry_stops_it(self) -> None:
         self.next_token = TOKEN

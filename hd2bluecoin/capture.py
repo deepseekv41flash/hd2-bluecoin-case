@@ -3,10 +3,15 @@
 Lifecycle:
   1. restore any stale capture state, verify hosts is clean;
   2. resolve the real API addresses BEFORE hosts is changed;
-  3. generate an ephemeral local CA/leaf/CRL and start loopback CRL + TLS relay;
-  4. ask the elevated helper (UAC) to trust our CA and map the API host locally;
-  5. wait for a Stingray request whose Authorization carries a session UUID;
-  6. restore hosts FIRST, verify it is clean, remove CA trust, then stop servers.
+  3. generate an ephemeral local CA/leaf/CRL;
+  4. ask the elevated helper (UAC) BEFORE binding any non-loopback socket:
+     a frozen exe first adds a narrow persistent firewall allow rule (this
+     executable only, inbound TCP 443), then trusts our CA and maps the API host;
+  5. start the loopback CRL server and non-loopback TLS relay;
+  6. wait for a Stingray request whose Authorization carries a session UUID;
+  7. restore hosts FIRST, verify it is clean, remove CA trust, then stop servers.
+     The narrow firewall rule is intentionally kept (like a one-time Allow);
+     local CA trust and hosts mapping are always temporary.
 
 No token is printed or persisted here; the CLI writes it only to the caller's
 chosen private file after cleanup succeeds.  The GUI keeps it in memory only.
@@ -506,63 +511,33 @@ def _capture_session_impl(
             cleanup_complete=True,
         )
 
-    crl_server: CRLServer | None = None
     proxy: CaptureProxyServer | None = None
-    armed = False
-    failed_cleanup = False
-    emit("starting", "starting the loopback CRL server and local TLS relay")
-    try:
-        crl_server = CRLServer(meta["crl_der"], crl_p)
-        crl_server.start()
-        proxy = CaptureProxyServer(
-            listen_ip=ip,
-            certfile=meta["server_pem"],
-            keyfile=meta["server_key"],
-            origin_ips=origin_ips,
-            on_log=lambda message: log("[capture] " + message),
-        )
-        proxy.start()
-    except Exception as exc:
-        if proxy is not None:
-            proxy.stop()
-        if crl_server is not None:
-            crl_server.stop()
-        _cleanup_private_files(home)
-        raise CaptureError(
-            f"could not start local capture services on {ip}: {exc}. "
-            "Ensure port 443 is free and the listen IP is local; no hosts change was made.",
-            code="services_start_failed", phase="starting", hosts_clean=True,
-            cert_removed=True, cleanup_complete=True,
-        ) from exc
-
-    if cancelled():
-        # Nothing has been armed. These listeners/private files are local only;
-        # stopping them and deleting our own prepared state needs no UAC.
-        if proxy is not None:
-            proxy.stop()
-        if crl_server is not None:
-            crl_server.stop()
-        _cleanup_private_files(home)
-        log("[capture] cancelled before UAC; local services stopped, no system change was made.")
-        raise CaptureError(
-            "capture was cancelled before arming; local services stopped, no hosts or CA change was made.",
-            code="cancelled", phase="starting", hosts_clean=True, cert_removed=True,
-            cleanup_complete=True,
-        )
-
+    crl_server: CRLServer | None = None
     token: str | None = None
     failure: CaptureError | None = None
     interrupted = False
+    armed = False
     arm_not_started = False
     disarm_result: dict | None = None
     relay_drain: dict | None = None
     hosts_clean = False
-    log(f"[capture] local CRL: http://127.0.0.1:{crl_p}/ca.crl")
-    log(f"[capture] local TLS relay listening: {ip}:443 -> {', '.join(origin_ips)}:443 (verified TLS)")
-    log("[capture] requesting one UAC elevation for temporary hosts mapping + local CA trust ...")
-    emit("arming", "requesting one UAC elevation for temporary hosts mapping and local CA trust")
+    failed_cleanup = False
     try:
         try:
+            # The elevated helper MUST run before any non-loopback listener is
+            # bound.  A frozen exe creates its narrow firewall allow rule there;
+            # binding first would make Windows show the prompt before the rule
+            # exists.  Everything after a successful arm is inside this
+            # try/finally, so a service-start failure still disarms hosts/CA.
+            log(
+                "[capture] requesting one UAC elevation for a minimal Windows Firewall "
+                "allow rule (this exe, inbound TCP 443), temporary hosts mapping, and local CA trust ..."
+            )
+            emit(
+                "arming",
+                "requesting one UAC elevation to allow this executable through Windows Firewall "
+                "(TCP 443 inbound only), map the API host locally, and trust the temporary local CA",
+            )
             try:
                 arm_result = run_privileged_helper("arm", state_file=state_file, result_file=result_file)
             except ElevationNotStarted as exc:
@@ -587,11 +562,44 @@ def _capture_session_impl(
                         code="arm_failed", phase="arming",
                     )
                 else:
+                    # Mark armed before any fallible post-arm step so the
+                    # finally block always restores hosts/CA on partial startup.
                     armed = True
                     state["phase"] = "armed"
                     state["armed_at"] = _now_iso()
                     _write_state(state_file, state)
-                    log(f"[capture] armed. hosts now maps {API_HOST} -> {ip}; CA trust installed for this session.")
+                    if arm_result.get("firewall_rule_added"):
+                        log(
+                            "[capture] minimal Windows Firewall allow rule ready for this executable: "
+                            "inbound TCP 443 only (kept after capture; remove it with the documented command)."
+                        )
+            if failure is None:
+                log(f"[capture] armed. hosts now maps {API_HOST} -> {ip}; CA trust installed for this session.")
+                emit("starting", "starting the loopback CRL server and local TLS relay after arming")
+                try:
+                    crl_server = CRLServer(meta["crl_der"], crl_p)
+                    crl_server.start()
+                    proxy = CaptureProxyServer(
+                        listen_ip=ip,
+                        certfile=meta["server_pem"],
+                        keyfile=meta["server_key"],
+                        origin_ips=origin_ips,
+                        on_log=lambda message: log("[capture] " + message),
+                    )
+                    proxy.start()
+                except Exception as exc:
+                    # The finally block restores hosts and local CA trust.  The
+                    # narrow firewall rule deliberately persists, matching the
+                    # one-time authorization Windows would otherwise prompt for.
+                    failure = CaptureError(
+                        f"could not start local capture services on {ip}: {exc}. "
+                        "Ensure port 443 is free and the listen IP is local; hosts and certificate trust "
+                        "will be restored (the narrow firewall allow rule is kept).",
+                        code="services_start_failed", phase="starting",
+                    )
+                else:
+                    log(f"[capture] local CRL: http://127.0.0.1:{crl_p}/ca.crl")
+                    log(f"[capture] local TLS relay listening: {ip}:443 -> {', '.join(origin_ips)}:443 (verified TLS)")
                     emit(
                         "armed",
                         "armed: click Open game (or restart the game yourself) and sign in with the test account",

@@ -87,7 +87,7 @@ def _run_shell_execute_ex(args: list[str], cwd: str) -> int:
     if not shell32.ShellExecuteExW(ctypes.byref(info)):
         error = ctypes.get_last_error()
         if error == 1223:  # ERROR_CANCELLED
-            raise ElevationNotStarted("UAC elevation was cancelled; no hosts/certificate change was made")
+            raise ElevationNotStarted("UAC elevation was cancelled; no hosts, certificate, or firewall change was made")
         raise ElevationNotStarted(f"could not start elevated helper (Windows error {error})")
     handle = info.hProcess
     if not handle:

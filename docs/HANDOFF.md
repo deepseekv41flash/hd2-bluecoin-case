@@ -4,11 +4,41 @@
 >
 > **仓库**：<https://github.com/deepseekv41flash/hd2-bluecoin-case>，默认分支 `main`，PUBLIC，`GPL-3.0-only`
 >
-> **前基线提交**：`fb54720b100205a5702f3a04366d382d1b8b3fd0`（`0.2.0-rc.1`）；当前 `0.3.0-rc.1` 的功能/构建提交以 `git log` 为准
+> **前基线提交**：`fb54720b100205a5702f3a04366d382d1b8b3fd0`（`0.2.0-rc.1`）；当前 `0.3.0-rc.2` 的修复/构建提交以 `git log` 为准；下方 rc.1/0.2.0 记录保留为已验证基线
 >
-> **版本与形态**：`0.3.0-rc.1`，Python 3.11+ / Windows CLI + Tkinter/ttk 单窗口 GUI + PyInstaller onedir 便携包（本地构建）。**2026-12-30 已在自有测试号上完成源码 live：TLS 优雅收尾修复抓包后断连、同一抓包多轮重复发包、顺序限流探测；冻结构建结果见下方最新交接与 evidence §7。尚未代码签名、尚未发布 GitHub Release、尚无自动更新**
+> **版本与形态**：`0.3.0-rc.2`，Python 3.11+ / Windows CLI + Tkinter/ttk 单窗口 GUI + PyInstaller onedir 便携包（本地构建）。**2026-12-30 已在自有测试号上完成源码 live：TLS 优雅收尾修复抓包后断连、同一抓包多轮重复发包、顺序限流探测；冻结构建结果见下方最新交接与 evidence §7。尚未代码签名、尚未发布 GitHub Release、尚无自动更新**
 
 这份文档给下一会话或下一位维护者直接接手用。聊天记录不是前提；先读本文，再按需查 [README](../README.md)、[SECURITY](../SECURITY.md)、[evidence](evidence.md)、[CHANGELOG](../CHANGELOG.md) 和源码。
+
+## 0.3.0-rc.2 最新交接（2026-12-30，优先阅读）
+
+> 本段优先于下方 `0.3.0-rc.1` 与 `0.2.0` 基线记录；下方旧的监听/UAC 顺序、111 项测试、rc.1 ZIP 指纹均为历史，不是当前状态。目标是消除抓包时反复弹出的 Windows Defender 防火墙询问。
+
+### 根因与参考仓事实
+
+- 本机 Defender 防火墙 Domain/Private/Public 全部启用，活动网络为 Public；抓包中继绑定本机非回环 IPv4:443 且没有匹配规则时，Windows 会询问是否允许。
+- **`hd2-proxy-toolkit` 没有防火墙处理代码**（全文本检索无 Firewall/FwPolicy2/advfirewall/netsh firewall/New-NetFirewallRule 等）。它并非不询问：注册表原始 `FirewallRules` 有该工具 5 个 exe 路径的自动规则 `TCP Query User{...}` + `UDP Query User{...}`，`Profile=Public`、`Defer=User`、TCP+UDP 全端口；本产品 6 个旧路径也有同类规则。用户记得不询问，是因为常用路径此前已点 Allow；换解压路径/换 exe 会重新询问。
+- 规则与完整证据只在私有调查记录/本机系统；不要声称参考仓有可照抄的方法，也不要把用户原有自动规则写进仓库或删除。
+
+### 实现（已改代码）
+
+- `hd2bluecoin/_privileged.py`：`_arm` 在验证 CA 摘要/读取 hosts 后，**先** `_ensure_firewall_rule()`，再 `_install_root_ca()`、`_write_hosts()`。仅 `runtime.is_frozen()` 为真才创建；程序路径取助手自身 `Path(sys.executable).resolve()`，非来自 state/命令行。规则：显示名 `HD2 BlueCoin Case Capture Relay <sha256(normcase(abspath(exe)))[:10]>`、组 `HD2 BlueCoin Case`、入站/TCP/LocalPort 443/Allow/Profile Any/Enabled。通过固定 system PowerShell 的 `New-NetFirewallRule` 创建，脚本先清同名旧规则、再建、再校验恰好一条及 ApplicationFilter.Program 与 PortFilter.LocalPort；参数用 `HD2BC_FW_RULE_NAME`/`HD2BC_FW_PROGRAM` 环境变量传，避免路径引号问题。创建失败会尝试删除并抛 `PrivilegedError`；arm 内后续 CA/hosts 步骤失败时逆序回滚 hosts、CA、本次新增规则。返回 `firewall_rule_added`（源模式 false）及 `firewall_rule_name`。
+- `hd2bluecoin/capture.py`：准备 cert/state 后，**先**在同一外层 try/finally 中请求一次 UAC arm；成功后立即 `armed=True`、更新 state；再启动 CRL/代理，然后才发 `armed` 并等待 token。arm 失败/UAC 未启动不会构造任何监听；arm 后 `CRLServer`/`CaptureProxyServer` 任一启动失败会 `failure=services_start_failed` 并让 finally 调提权 `disarm` 还原 hosts/CA、停止已构造服务、清私有文件（不再谎称“未改 hosts”）。事件顺序变为 preparing → resolving → certificates → arming → starting → armed → …。
+- **规则有意持久保留**：`_disarm` 不碰防火墙；正常排空 180 秒期间若早删规则可能重新触发询问或影响在途连接。CLI 与 GUI 是不同 exe，各自规则；新解压路径新增规则，旧路径规则留在系统，`cleanup` 不清。管理员清理本产品组：`Get-NetFirewallRule -Group 'HD2 BlueCoin Case' | Remove-NetFirewallRule`。源码模式不为 `python.exe` 添加规则；不保证绕过组织策略/第三方防火墙。
+- 文案：`gui.py` 的 `CAPTURE_STAGE_TEXT`/准备说明、`gui_model.py` 的 `services_start_failed` 指南、`cli.py` capture/cleanup 帮助、模块 docstring 与 `ElevationNotStarted` 文案均已同步。
+
+### 离线验证与测试
+
+- 新增 12 项，共 **123 项**离线 unittest：冻结规则参数/路径哈希/失败清理/前缀保护/PowerShell 合并环境/arm 顺序与回滚；capture 顺序、arm 失败不启监听、arm 后 proxy/CRL 启动失败仍 disarm、日志语义、UAC 跳过改为无服务等。`_dispose_root` 线程等待/gc 保护保留，不可删。
+- 尚未 code signing/Release；修改后的规则尚未在本次收尾前做 live 前先验证；实际冻结果见下（完成后补记于 evidence §8）。
+
+### 后续注意（不要回退）
+
+1. 防火墙规则必须在父进程 bind/listen 前创建；不要把 `run_privileged_helper("arm")` 移回启动服务之后。
+2. 不要放宽成 `python.exe`、任意 Program、TCP+UDP、全部端口或入站任意服务；路径不得取自 state/外部输入。
+3. 不要在 `_disarm` 早删规则；如需清理只按本产品组并由用户/管理员显式执行。助手 arm 内部回滚与正常 disarm 语义不同。
+4. `services_start_failed` 的新语义是 arm 成功、启动失败后已还原本轮 hosts/CA，规则保留；旧错误指南“本次没有修改 hosts”已纠正，别再改回去。
+5. 构建前 `__init__.py` 与 `pyproject.toml` 版本必须一致（当前 `0.3.0-rc.2`）。构建后记录 clean-tree BUILD_INFO/ZIP 哈希，再更新 README/CHANGELOG/evidence 的 live 结果并 commit/push。
 
 ## 0.3.0-rc.1 最新交接（2026-12-30，优先阅读）
 

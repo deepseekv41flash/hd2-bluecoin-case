@@ -4,9 +4,11 @@ import copy
 import hashlib
 import json
 import os
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 from hd2bluecoin import _privileged as priv
@@ -151,6 +153,129 @@ class PrivilegedHelperTests(unittest.TestCase):
             with self.assertRaises(priv.PrivilegedError):
                 priv._arm(state)
             install.assert_not_called()
+
+    def _fake_frozen_exe(self) -> Path:
+        exe = self.tmp / "Portable App With Spaces" / "hd2-bluecoin.exe"
+        exe.parent.mkdir(parents=True, exist_ok=True)
+        exe.write_bytes(b"synthetic executable")
+        return exe
+
+    def test_firewall_rule_is_skipped_in_source_mode(self) -> None:
+        with mock.patch.object(priv, "is_frozen", return_value=False), \
+             mock.patch.object(priv, "_run_powershell") as run:
+            self.assertIsNone(priv._ensure_firewall_rule())
+            run.assert_not_called()
+
+    def test_frozen_firewall_rule_targets_only_resolved_exe_with_narrow_scope(self) -> None:
+        exe = self._fake_frozen_exe()
+        resolved = str(exe.resolve())
+        expected_name = priv._firewall_rule_name(resolved)
+        self.assertTrue(expected_name.startswith(priv.FIREWALL_RULE_PREFIX + " "))
+        self.assertEqual(len(expected_name.rsplit(" ", 1)[1]), 10)
+        with mock.patch.object(priv, "is_frozen", return_value=True), \
+             mock.patch.object(sys, "executable", str(exe)), \
+             mock.patch.object(priv, "_run_powershell", return_value=(0, "")) as run:
+            result = priv._ensure_firewall_rule()
+        self.assertEqual(result, {"rule_name": expected_name, "program": resolved})
+        run.assert_called_once_with(
+            priv._FIREWALL_ADD_SCRIPT,
+            extra_env={"HD2BC_FW_RULE_NAME": expected_name, "HD2BC_FW_PROGRAM": resolved},
+        )
+        self.assertEqual(priv.FIREWALL_GROUP, "HD2 BlueCoin Case")
+        self.assertIn("New-NetFirewallRule", priv._FIREWALL_ADD_SCRIPT)
+        self.assertIn("-Direction Inbound -Action Allow -Protocol TCP -LocalPort 443", priv._FIREWALL_ADD_SCRIPT)
+        self.assertIn("-Program $program -Profile Any -Enabled True", priv._FIREWALL_ADD_SCRIPT)
+        self.assertNotIn("UDP", priv._FIREWALL_ADD_SCRIPT)
+
+    def test_firewall_rule_name_is_stable_and_path_specific(self) -> None:
+        first = self._fake_frozen_exe()
+        other = self.tmp / "Other App" / "hd2-bluecoin.exe"
+        self.assertEqual(priv._firewall_rule_name(str(first)), priv._firewall_rule_name(str(first.resolve())))
+        self.assertNotEqual(priv._firewall_rule_name(str(first)), priv._firewall_rule_name(str(other)))
+
+    def test_firewall_rule_failure_attempts_cleanup_and_raises(self) -> None:
+        exe = self._fake_frozen_exe()
+        name = priv._firewall_rule_name(str(exe.resolve()))
+        with mock.patch.object(priv, "is_frozen", return_value=True), \
+             mock.patch.object(sys, "executable", str(exe)), \
+             mock.patch.object(priv, "_run_powershell", side_effect=[(1, "Access is denied"), (0, "")]) as run:
+            with self.assertRaises(priv.PrivilegedError) as ctx:
+                priv._ensure_firewall_rule()
+        self.assertIn("could not prepare Windows Firewall allow rule", str(ctx.exception))
+        self.assertEqual(run.call_args_list[1], mock.call(priv._FIREWALL_DELETE_SCRIPT, extra_env={"HD2BC_FW_RULE_NAME": name}))
+
+    def test_remove_firewall_rule_rejects_foreign_rule_names(self) -> None:
+        with mock.patch.object(priv, "_run_powershell") as run:
+            for bad in ("", "Windows Defender Firewall", priv.FIREWALL_RULE_PREFIX, priv.FIREWALL_RULE_PREFIX + "x"):
+                with self.subTest(name=bad):
+                    with self.assertRaises(priv.PrivilegedError):
+                        priv._remove_firewall_rule(bad)
+            run.assert_not_called()
+
+    def test_powershell_runner_merges_environment_and_hides_window(self) -> None:
+        completed = SimpleNamespace(returncode=0, stdout=b"ok")
+        with mock.patch.dict(os.environ, {"HD2BC_TEST_PARENT": "present"}), \
+             mock.patch.object(priv.subprocess, "run", return_value=completed) as run:
+            code, out = priv._run_powershell("Write-Output test", extra_env={"HD2BC_FW_PROGRAM": "C:\\Apps With Spaces\\app.exe"})
+        self.assertEqual((code, out), (0, "ok"))
+        args, kwargs = run.call_args
+        command = args[0]
+        self.assertTrue(command[0].lower().endswith("powershell.exe"))
+        for flag in ("-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command"):
+            self.assertIn(flag, command)
+        self.assertEqual(command[-1], "Write-Output test")
+        self.assertEqual(kwargs["env"]["HD2BC_FW_PROGRAM"], "C:\\Apps With Spaces\\app.exe")
+        self.assertEqual(kwargs["env"]["HD2BC_TEST_PARENT"], "present")
+        self.assertEqual(kwargs["creationflags"], 0x08000000)
+        self.assertFalse(kwargs["check"])
+
+    def test_frozen_arm_adds_rule_before_ca_and_hosts_and_reports_it(self) -> None:
+        exe = self._fake_frozen_exe()
+        name = priv._firewall_rule_name(str(exe.resolve()))
+        order: list[str] = []
+        original_write = priv._write_hosts
+
+        def record_powershell(script, *, extra_env, timeout=40.0):
+            order.append("firewall-add" if script == priv._FIREWALL_ADD_SCRIPT else "firewall-delete")
+            return 0, ""
+
+        def record_hosts(path, data):
+            order.append("hosts")
+            return original_write(path, data)
+
+        with mock.patch.object(priv, "is_frozen", return_value=True), \
+             mock.patch.object(priv.sys, "executable", str(exe)), \
+             mock.patch.object(priv, "_run_powershell", side_effect=record_powershell) as run, \
+             mock.patch.object(priv, "_install_root_ca", side_effect=lambda _p: order.append("ca")), \
+             mock.patch.object(priv, "_write_hosts", side_effect=record_hosts):
+            armed = priv._arm(self._validated())
+        self.assertTrue(armed["ok"])
+        self.assertTrue(armed["firewall_rule_added"])
+        self.assertEqual(armed["firewall_rule_name"], name)
+        self.assertEqual(order, ["firewall-add", "ca", "hosts"])
+        self.assertEqual(run.call_args.kwargs["extra_env"]["HD2BC_FW_PROGRAM"], str(exe.resolve()))
+
+    def test_frozen_arm_rolls_back_rule_when_later_step_fails(self) -> None:
+        exe = self._fake_frozen_exe()
+        name = priv._firewall_rule_name(str(exe.resolve()))
+        calls: list[tuple[str, dict]] = []
+
+        def fake_powershell(script, *, extra_env, timeout=40.0):
+            calls.append((script, dict(extra_env)))
+            return 0, ""
+
+        with mock.patch.object(priv, "is_frozen", return_value=True), \
+             mock.patch.object(priv.sys, "executable", str(exe)), \
+             mock.patch.object(priv, "_run_powershell", side_effect=fake_powershell), \
+             mock.patch.object(priv, "_install_root_ca", side_effect=priv.PrivilegedError("synthetic CA store failure")), \
+             mock.patch.object(priv, "_remove_root_ca") as remove_ca:
+            with self.assertRaises(priv.PrivilegedError) as ctx:
+                priv._arm(self._validated())
+        self.assertIn("synthetic CA store failure", str(ctx.exception))
+        self.assertEqual([script for script, _ in calls], [priv._FIREWALL_ADD_SCRIPT, priv._FIREWALL_DELETE_SCRIPT])
+        self.assertEqual(calls[1][1], {"HD2BC_FW_RULE_NAME": name})
+        remove_ca.assert_not_called()
+        self.assertEqual(self.hosts.read_bytes(), self.original_hosts)
 
 
 if __name__ == "__main__":

@@ -6,11 +6,14 @@
 
 ## 内置抓包的系统权限与恢复
 
-`python -m hd2bluecoin capture` 或 GUI 的“开始抓取会话”会请求一次 UAC，由受限的提权助手：
+`python -m hd2bluecoin capture` 或 GUI 的“开始抓取会话”会在启动任何非回环监听**之前**请求一次 UAC，由受限的提权助手按顺序：
 
+- 仅当自身是冻结产品 exe 时，为**该 exe 的绝对路径**添加一条最小 Windows 防火墙入站放行规则：入站、TCP 本地端口 443、`Profile Any`、动作 Allow、已启用；显示名 `HD2 BlueCoin Case Capture Relay <路径哈希>`，组 `HD2 BlueCoin Case`。源码模式跳过，绝不为通用 `python.exe` 添加规则。显示名/程序路径来自助手自身的已解析 `sys.executable`，不接受 state 或命令行传入任意程序；脚本先移除同名旧规则再创建并校验程序与端口；助手 arm 失败回滚时也会尽力删除本次新增规则。
 - 把该次抓包临时生成的 CA 证书加入 `LocalMachine\Root`；
 - 在系统 hosts 末尾追加一行带唯一标记 `# hd2-bluecoin-case` 的映射；
-- 在普通用户进程中监听本机非回环 IPv4:443 与 `127.0.0.1` 上的临时 CRL 端口，并临时终结该 API 域名的 TLS 以读取请求头里的 session UUID。
+- 成功后普通用户进程才监听本机非回环 IPv4:443 与 `127.0.0.1` 上的临时 CRL 端口，并临时终结该 API 域名的 TLS 以读取请求头里的 session UUID。若 arm 后本地服务启动失败，仍走提权 `disarm` 还原 hosts 与 CA。
+
+**防火墙规则是有意持久保留的授权**（不是临时 hosts/CA 的一部分）：删除动作发生在排空中继之前，早删可能再次触发询问或影响在途连接。规则只覆盖该 exe 的入站 TCP 443，等价于用户点过一次 Allow；CLI 与 GUI 是不同 exe，各目录解压也各有一条规则，`cleanup` 不删除旧规则。管理员可按需清理本产品组：`Get-NetFirewallRule -Group 'HD2 BlueCoin Case' | Remove-NetFirewallRule`。它不会删除 Windows 为其他程序或旧路径自动生成的规则，也不保证绕过组织策略或第三方防火墙。
 
 正常成功、超时或失败时，产品先移除并验证 hosts 映射，再移除 CA 信任，最后才停中继。0.3.0 起中继停止前会先关闭监听，让现有游戏连接在 180 秒宽限期内继续转发（实测 10 秒、60 秒仍不足以稳定覆盖游戏启动/登录；宽限上限 300 秒）；到期后向游戏/上游发 TLS `close_notify` 有界收尾，仍未结束的连接才强制回收，避免抓包收尾直接切断游戏连接。**不要在 armed 状态强杀进程或断电**：如果恢复未验证，产品会故意保留中继以避免该 API 域名被 hosts 指到无监听端口。遇到中断或残留，请运行 `python -m hd2bluecoin cleanup`；若状态已丢失，需以管理员手动删除 hosts 中含 `# hd2-bluecoin-case` 的行与受信任根存储中主题为 `HD2 BlueCoin Case Local Capture CA` 的证书。不要在抓包期间运行其他会改 hosts/证书存储的工具。
 
@@ -42,7 +45,7 @@
 
 ## 便携包、签名与更新
 
-- 0.3.0-rc.1 的 PyInstaller onedir 便携包是**未签名**的本地构建，尚无 GitHub Release、自动更新或更新提示。只从官方仓库或你信任的构建获取，并用 `SHA256SUMS.txt` / `Get-FileHash` 核对 ZIP；未签名 exe 修改 hosts 与根存储时更可能被 SmartScreen 或安全软件拦截，不要为此关闭实时防护。
+- 0.3.0-rc.2 的 PyInstaller onedir 便携包是**未签名**的本地构建，尚无 GitHub Release、自动更新或更新提示。只从官方仓库或你信任的构建获取，并用 `SHA256SUMS.txt` / `Get-FileHash` 核对 ZIP；未签名 exe 修改 hosts 与根存储时更可能被 SmartScreen 或安全软件拦截，不要为此关闭实时防护。
 - 便携包内的第三方组件与许可原文见 `THIRD_PARTY_NOTICES.txt` 与 `licenses/`；`BUILD_INFO.txt` 记录版本、提交与构建环境。不要打包游戏 exe、真实 512 字节块、token、私有报告或 denylist；对应源码须按 GPLv3 随分发提供。
 - 便携版 CLI 的 `capture --out` 同样拒绝写入解压后的安装目录与 `_internal` 资源目录；只允许写到用户选定的安装树之外的位置。
 

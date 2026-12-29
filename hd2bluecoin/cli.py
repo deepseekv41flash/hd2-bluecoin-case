@@ -74,9 +74,11 @@ def build_parser() -> argparse.ArgumentParser:
         "capture",
         help="built-in local TLS capture: obtain the current session token from your own game traffic",
         description=(
-            "Starts an ephemeral local CA/CRL and TLS relay, asks UAC to map the API host locally "
-            "for this run, waits for a Stingray Authorization session UUID, then restores hosts "
-            "and removes the CA before returning. No research repository or external toolkit is required."
+            "Asks UAC to prepare the run before listening: a frozen exe first allows only itself "
+            "inbound TCP 443 (the narrow rule is kept), then maps the API host locally and trusts "
+            "an ephemeral CA. Starts the local CA/CRL and TLS relay, waits for a Stingray "
+            "Authorization session UUID, then restores hosts and removes the CA before returning. "
+            "No research repository or external toolkit is required."
         ),
     )
     cap.add_argument(
@@ -87,7 +89,7 @@ def build_parser() -> argparse.ArgumentParser:
     cap.add_argument("--launch-game", action="store_true", help="also request Steam to launch Helldivers 2")
     cap.add_argument("--listen-ip", help="explicit non-loopback local IPv4 to bind (default: route address)")
     cap.add_argument("--crl-port", type=int, help="explicit loopback CRL port (default: auto from 8080/18080/...)")
-    sub.add_parser("cleanup", help="restore hosts/local CA from an interrupted capture")
+    sub.add_parser("cleanup", help="restore hosts/local CA from an interrupted capture; keep firewall rules")
     return ap
 
 

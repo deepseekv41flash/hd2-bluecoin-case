@@ -18,8 +18,10 @@ HD2 BlueCoin Case — Windows x64 便携版
 ----------------
 1. 如果游戏正在运行，请先完全退出它（已有的游戏连接不会切换到本地中继）。
 2. 双击 “HD2 BlueCoin Case.exe”。
-3. 点击“开始抓取会话”，在 UAC 弹窗选择“是”。抓取会临时修改系统 hosts，
-   并把本次生成的一次性本地 CA 加入“受信任的根证书颁发机构”；只弹一次 UAC。
+3. 点击“开始抓取会话”，在 UAC 弹窗选择“是”。这同一次授权会为当前便携版 exe
+   添加一条最小 Windows 防火墙入站放行规则（仅当前程序、TCP 443，结束后保留），
+   并临时修改系统 hosts、把本次生成的一次性本地 CA 加入“受信任的根证书颁发机构”。
+   正常情况下不会再另外弹出 Windows Defender 防火墙询问。
 4. 状态显示“已就绪”后，点击“打开游戏（Steam）”（或自行从 Steam 重启游戏），
    登录你自己的测试账号并进入游戏/大厅，等待工具自动取得会话。
 5. 抓取成功后会显示 hosts 已还原、临时 CA 已移除、本地中继已排空并停止（最多需等 180 秒，让游戏启动/登录完成）。
@@ -41,6 +43,14 @@ token、X-Signature、请求字段、账号 ID、原始响应或 keyblock。
 • 奖励由服务器决定：不保证数量、重复领取、余额持久化或未来仍可用。
 • 需要本机 443 端口与一个本地 CRL 端口空闲；不要与其他改 hosts / 证书存储的
   代理、加速器或抓包工具同时使用。
+• 防火墙规则仅针对当前 exe 的入站 TCP 443，在抓包清理后仍保留（清理 hosts/CA 时
+  中继可能还要排空最多 180 秒，早删规则可能再次触发询问）。换解压目录、换 CLI/GUI
+  会各自创建规则（CLI 与 GUI 是不同 exe）。管理员 PowerShell 可查看：
+    Get-NetFirewallRule -Group 'HD2 BlueCoin Case' | Format-Table DisplayName, Enabled, Direction, Action
+  不再需要本产品的全部规则时：
+    Get-NetFirewallRule -Group 'HD2 BlueCoin Case' | Remove-NetFirewallRule
+  这只删除本产品创建的规则。源码模式不为 python.exe 添加规则；组织策略、第三方防火墙
+  或杀软的限制不由本工具绕过。
 • 0.3.0 起抓包收尾会先排空既有连接最多 180 秒，再用 TLS close_notify 优雅关闭；
   10 秒、60 秒都在过场后出现过 Error 7；180 秒源码实测进入飞船并稳定；若仍遇到通用传输错误
   已恢复，再 Retry / 稍等 / 重启游戏；该提示本身不是清理失败的判据。
