@@ -14,12 +14,14 @@ from .certs import CertificateError
 from .client import (
     DEFAULT_DELAY_SECONDS,
     DEFAULT_PASS_INTERVAL_SECONDS,
+    DEFAULT_REWARD_MIX_ID,
     HOST,
-    KNOWN_ACTIVITIES,
+    KNOWN_REWARD_MIX_IDS,
     LEGACY_KEY_ID,
     LEGACY_UA,
     MAX_PASSES,
     ClientError,
+    activity_for_reward_mix,
     read_session_token,
     redeem_passes,
     token_sha8,
@@ -46,11 +48,12 @@ def build_parser() -> argparse.ArgumentParser:
     sub = ap.add_subparsers(dest="command", required=True)
     p = sub.add_parser(
         "redeem",
-        help="send one or more bounded passes over the three known reward activities (dry-run unless --confirm-send)",
+        help="send one selected reward mixId per pass (dry-run unless --confirm-send)",
         description=(
-            "Sequential passes using the same captured session token. Each pass sends at most one signed POST "
-            "per known activity ID. --passes requests up to 20 passes; stop on the first failure, empty rewards "
-            "or HTTP 429. No retry, no concurrency, no Mission/end. Dry-run is the default."
+            "Sequential passes using the same captured session token. Each pass sends exactly ONE signed POST "
+            "for the activity selected by --mix-id; it does not send the other reward types. --passes requests "
+            "up to 20 passes; stop on the first failure, empty rewards or HTTP 429. No retry, no concurrency, "
+            "no Mission/end. Dry-run is the default."
         ),
     )
     p.add_argument("--token-file", required=True, help="private file containing only the current session UUID")
@@ -61,8 +64,17 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--key-id", default=LEGACY_KEY_ID, help="Key_ID to sign with (default: legacy t8w6)")
     p.add_argument("--out", help="optional path for the sanitized JSON run report; keep it outside the repo")
     p.add_argument("--timeout", type=float, default=20.0, help="per-request timeout seconds (default 20)")
-    p.add_argument("--delay", type=float, default=DEFAULT_DELAY_SECONDS, help="pause between rewarded requests (default 0.75s)")
-    p.add_argument("--passes", type=int, default=1, help=f"number of sequential passes with the same token (1..{MAX_PASSES}, default 1)")
+    p.add_argument("--delay", type=float, default=DEFAULT_DELAY_SECONDS, help="pause within a multi-request pass (single selected reward sends no intra-pass delay; accepted for compatibility)")
+    p.add_argument("--passes", type=int, default=1, help=f"number of sequential passes with the same token (1..{MAX_PASSES}, default 1); one POST per pass")
+    p.add_argument(
+        "--mix-id", "--reward-mix-id", dest="mix_id", type=int, choices=KNOWN_REWARD_MIX_IDS,
+        default=DEFAULT_REWARD_MIX_ID, metavar="MIX_ID",
+        help=(
+            "reward mixId to request once per pass: 2254107389 Super Credits (default), "
+            "1276729503 spendable Medals, 2398121714 cumulative total Medals (same activity alias), "
+            "3608481516 Requisition"
+        ),
+    )
     p.add_argument(
         "--pass-interval", type=float, default=DEFAULT_PASS_INTERVAL_SECONDS,
         help="pause after a fully rewarded pass before the next pass (0..300s, default 25s)",
@@ -129,6 +141,7 @@ def _print_plan(plan: dict) -> None:
     print(f"key_id     : {plan['key_id']}")
     print(f"UA         : {plan['ua']}")
     print(f"keyblock   : {plan['keyblock_bytes']} bytes loaded (value not displayed)")
+    print(f"reward     : selected mixId {plan.get('reward_mix_id')} (one reward type per pass)")
     print(f"activities : {len(plan['activities'])} -> " + ", ".join(str(x) for x in plan["activities"]))
     print(
         f"passes     : {plan['passes_requested']} sequential; "
@@ -146,6 +159,8 @@ def _print_plan(plan: dict) -> None:
 def _print_report(report: dict) -> None:
     print(f"host/path  : {report['method']} https://{report['host']}{report['path']}")
     print(f"token      : {report['token_masked']}")
+    if report.get("reward_mix_id") is not None:
+        print(f"reward     : selected mixId {report['reward_mix_id']} (one reward type per pass)")
     print(
         f"passes     : {report.get('passes_completed', 1 if report.get('ok') else 0)}/"
         f"{report.get('passes_requested', 1)} completed"
@@ -178,9 +193,11 @@ def _cmd_redeem(args) -> int:
     try:
         token = read_session_token(args.token_file)
         keyblock = _resolve_keyblock(args)
+        selected_activity = activity_for_reward_mix(args.mix_id)
+        selected_activities = (selected_activity,)
         validate_run_inputs(
             token=token, ua=args.ua, key_id=args.key_id, keyblock=keyblock,
-            activities=KNOWN_ACTIVITIES, timeout=args.timeout, delay=args.delay,
+            activities=selected_activities, timeout=args.timeout, delay=args.delay,
             passes=args.passes, pass_interval=args.pass_interval,
         )
     except (OSError, ClientError, KeyblockError, SigningError) as exc:
@@ -197,10 +214,11 @@ def _cmd_redeem(args) -> int:
             "key_id": args.key_id,
             "ua": args.ua,
             "keyblock_bytes": len(keyblock),
-            "activities": list(KNOWN_ACTIVITIES),
+            "reward_mix_id": args.mix_id,
+            "activities": list(selected_activities),
             "passes_requested": args.passes,
             "pass_interval_seconds": float(args.pass_interval),
-            "max_requests": len(KNOWN_ACTIVITIES) * args.passes,
+            "max_requests": len(selected_activities) * args.passes,
         }
         if args.json:
             print(json.dumps(plan, ensure_ascii=False, indent=2))
@@ -211,13 +229,13 @@ def _cmd_redeem(args) -> int:
     if not args.json:
         if args.passes == 1:
             intro = (
-                "Sending one sequential pass now: at most three signed ActivityV2 POSTs, no retry; "
-                "stops at first non-rewarded result."
+                f"Sending one pass now: at most 1 signed ActivityV2 POST for selected reward mixId {args.mix_id} "
+                f"(activity {selected_activity}); no other reward type is sent; no retry; stops on first non-rewarded result."
             )
         else:
             intro = (
-                f"Sending {args.passes} sequential passes with the same session token: at most "
-                f"{len(KNOWN_ACTIVITIES) * args.passes} signed ActivityV2 POSTs; "
+                f"Sending {args.passes} sequential passes with the same session token: one signed ActivityV2 POST per pass "
+                f"for selected reward mixId {args.mix_id} (activity {selected_activity}), at most {args.passes} requests total; "
                 f"{args.pass_interval:g}s cooldown after each fully rewarded pass; "
                 "stops on the first failure, empty rewards or HTTP 429; no retry."
             )
@@ -232,6 +250,7 @@ def _cmd_redeem(args) -> int:
         token=token, keyblock=keyblock, ua=args.ua, key_id=args.key_id,
         timeout=args.timeout, delay=args.delay,
         passes=args.passes, pass_interval=args.pass_interval,
+        reward_mix_id=args.mix_id,
     )
     out_fp = None
     if args.out:

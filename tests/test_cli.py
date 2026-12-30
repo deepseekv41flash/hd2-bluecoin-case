@@ -45,10 +45,24 @@ def sample_report(*, ok: bool = True) -> dict:
         "key_id": client.LEGACY_KEY_ID,
         "ua_sha256": hashlib.sha256(client.LEGACY_UA.encode()).hexdigest(),
         "keyblock_bytes": 512,
-        "activity_total": 3,
-        "requests_sent": 3 if ok else 1,
-        "activities": [activity_result(activity_id) for activity_id in client.KNOWN_ACTIVITIES[: (3 if ok else 1)]],
+        "activity_total": 1,
+        "requests_sent": 1,
+        "activities": [{
+            **activity_result(2140130854),
+            "pass_index": 1,
+            "status": 200 if ok else 401,
+            "hash_status": "SignatureValid" if ok else None,
+            "accepted": ok,
+            "rewarded": ok,
+            "rewards": [{"mixId": 2254107389, "amount": 10}] if ok else [],
+        }],
         "stopped_reason": None if ok else "not_accepted",
+        "passes_requested": 1,
+        "passes_completed": 1 if ok else 0,
+        "pass_interval_seconds": client.DEFAULT_PASS_INTERVAL_SECONDS,
+        "reward_mix_id": client.DEFAULT_REWARD_MIX_ID,
+        "rate_limited": False,
+        "cancelled": False,
     }
 
 
@@ -79,9 +93,11 @@ class CliTests(unittest.TestCase):
         self.assertEqual(err, "")
         self.assertIn("DRY-RUN: nothing was sent", out)
         self.assertIn("activityId32=2140130854", out)
-        self.assertIn("activityId32=170839374", out)
-        self.assertIn("activityId32=1967761220", out)
-        self.assertIn("at most 3 requests", out)
+        self.assertNotIn("activityId32=170839374", out)
+        self.assertNotIn("activityId32=1967761220", out)
+        self.assertIn("selected mixId 2254107389", out)
+        self.assertIn("one reward type per pass", out)
+        self.assertIn("at most 1 requests", out)
         self.assertIn("sha8=" + hashlib.sha256(TOKEN.encode()).hexdigest()[:8], out)
         self.assertNotIn(TOKEN, out)
         self.assertNotIn(BLOCK.hex(), out)
@@ -93,8 +109,9 @@ class CliTests(unittest.TestCase):
         self.assertEqual(rc, 0, err)
         plan = json.loads(out)
         self.assertEqual(plan["mode"], "dry-run")
-        self.assertEqual(plan["activities"], list(client.KNOWN_ACTIVITIES))
-        self.assertEqual(plan["max_requests"], 3)
+        self.assertEqual(plan["reward_mix_id"], client.DEFAULT_REWARD_MIX_ID)
+        self.assertEqual(plan["activities"], [2140130854])
+        self.assertEqual(plan["max_requests"], 1)
         self.assertEqual(plan["keyblock_bytes"], 512)
         self.assertNotIn(TOKEN, out)
         self.assertNotIn(BLOCK.hex(), out)
@@ -117,6 +134,8 @@ class CliTests(unittest.TestCase):
         self.assertEqual(kwargs["delay"], client.DEFAULT_DELAY_SECONDS)
         self.assertEqual(kwargs["passes"], 1)
         self.assertEqual(kwargs["pass_interval"], client.DEFAULT_PASS_INTERVAL_SECONDS)
+        self.assertEqual(kwargs["reward_mix_id"], client.DEFAULT_REWARD_MIX_ID)
+        self.assertNotIn("activities", kwargs)
         parsed = json.loads(out)
         self.assertEqual(parsed, report)
         saved = out_file.read_text(encoding="utf-8")
@@ -128,17 +147,13 @@ class CliTests(unittest.TestCase):
 
     def test_confirm_human_output_and_failure_exit_one(self) -> None:
         report = sample_report(ok=False)
-        report["activities"][0]["status"] = 401
-        report["activities"][0]["accepted"] = False
-        report["activities"][0]["rewarded"] = False
-        report["activities"][0]["rewards"] = []
-        report["activities"][0]["hash_status"] = None
         with mock.patch.object(cli, "redeem_passes", return_value=report) as fake:
             rc, out, err = self.run_cli([*self.base, "--confirm-send"])
         self.assertEqual(rc, 1)
         self.assertEqual(err, "")
         fake.assert_called_once()
-        self.assertIn("requests   : 1/3 sent", out)
+        self.assertIn("requests   : 1/1 sent", out)
+        self.assertIn("reward     : selected mixId 2254107389", out)
         self.assertIn("status=401", out)
         self.assertIn("stopped    : not_accepted", out)
         self.assertIn("result     : ok=False", out)
@@ -260,48 +275,83 @@ class CliTests(unittest.TestCase):
         plan = json.loads(out)
         self.assertEqual(plan["passes_requested"], 4)
         self.assertEqual(plan["pass_interval_seconds"], 1.5)
-        self.assertEqual(plan["max_requests"], 12)
+        self.assertEqual(plan["reward_mix_id"], client.DEFAULT_REWARD_MIX_ID)
+        self.assertEqual(plan["activities"], [2140130854])
+        self.assertEqual(plan["max_requests"], 4)
         self.assertNotIn(TOKEN, out)
         with mock.patch.object(cli, "redeem_passes", side_effect=AssertionError("network attempted")):
             rc, out, err = self.run_cli([*self.base, "--passes", "4", "--pass-interval", "1.5"])
         self.assertEqual(rc, 0, err)
         self.assertIn("passes     : 4 sequential", out)
-        self.assertIn("at most 12 requests", out)
+        self.assertIn("at most 4 requests", out)
 
     def test_confirm_repeat_passes_stops_at_429_and_reports_aggregates(self) -> None:
         report = sample_report(ok=False)
-        report["passes_requested"] = 3
-        report["passes_completed"] = 1
-        report["pass_interval_seconds"] = 2.5
-        report["rate_limited"] = True
-        report["cancelled"] = False
-        report["activity_total"] = 9
-        report["requests_sent"] = 4
-        report["stopped_reason"] = "not_accepted"
-        report["activities"] = [
-            {**activity_result(activity_id), "pass_index": 1} for activity_id in client.KNOWN_ACTIVITIES
-        ]
-        limited = activity_result(client.KNOWN_ACTIVITIES[0])
-        limited.update({"pass_index": 2, "status": 429, "accepted": False, "rewarded": False,
-                        "rewards": [], "hash_status": None, "retry_after": "12"})
-        report["activities"].append(limited)
+        report.update({
+            "passes_requested": 3, "passes_completed": 1, "pass_interval_seconds": 2.5,
+            "rate_limited": True, "cancelled": False, "activity_total": 3,
+            "requests_sent": 2, "stopped_reason": "not_accepted",
+            "reward_mix_id": client.REQUISITION_MIX_ID,
+        })
+        first = {**activity_result(1967761220), "pass_index": 1,
+                 "rewards": [{"mixId": 3608481516, "amount": 100}]}
+        limited = {**activity_result(1967761220), "pass_index": 2, "status": 429,
+                   "accepted": False, "rewarded": False, "rewards": [],
+                   "hash_status": None, "retry_after": "12"}
+        report["activities"] = [first, limited]
         with mock.patch.object(cli, "redeem_passes", return_value=report) as fake:
             rc, out, err = self.run_cli([
-                *self.base, "--passes", "3", "--pass-interval", "2.5", "--confirm-send",
+                *self.base, "--mix-id", str(client.REQUISITION_MIX_ID),
+                "--passes", "3", "--pass-interval", "2.5", "--confirm-send",
             ])
         self.assertEqual(rc, 1, err)
         self.assertEqual(err, "")
         fake.assert_called_once()
         self.assertEqual(fake.call_args.kwargs["passes"], 3)
         self.assertEqual(fake.call_args.kwargs["pass_interval"], 2.5)
+        self.assertEqual(fake.call_args.kwargs["reward_mix_id"], client.REQUISITION_MIX_ID)
+        self.assertIn("reward     : selected mixId 3608481516", out)
         self.assertIn("passes     : 1/3 completed", out)
-        self.assertIn("requests   : 4/9 sent", out)
+        self.assertIn("requests   : 2/3 sent", out)
         self.assertIn("pass=2", out)
         self.assertIn("status=429", out)
         self.assertIn("retry_after: 12", out)
         self.assertIn("rate_limit : HTTP 429 observed", out)
         self.assertIn("Requested passes finished", out)
         self.assertNotIn(TOKEN, out)
+
+    def test_every_selectable_mix_id_plans_only_its_own_activity(self) -> None:
+        expected = {
+            2254107389: 2140130854,
+            1276729503: 170839374,
+            2398121714: 170839374,
+            3608481516: 1967761220,
+        }
+        for mix_id, activity_id in expected.items():
+            with self.subTest(mix_id=mix_id):
+                with mock.patch.object(cli, "redeem_passes", side_effect=AssertionError("network attempted")):
+                    rc, out, err = self.run_cli([*self.base, "--mix-id", str(mix_id), "--passes", "3", "--json"])
+                self.assertEqual(rc, 0, err)
+                plan = json.loads(out)
+                self.assertEqual(plan["reward_mix_id"], mix_id)
+                self.assertEqual(plan["activities"], [activity_id])
+                self.assertEqual(plan["max_requests"], 3)
+                self.assertNotIn(TOKEN, out)
+
+    def test_reward_mix_alias_flag_and_invalid_choice(self) -> None:
+        with mock.patch.object(cli, "redeem_passes", side_effect=AssertionError("network attempted")):
+            rc, out, err = self.run_cli([*self.base, "--reward-mix-id", "2398121714", "--json"])
+        self.assertEqual(rc, 0, err)
+        plan = json.loads(out)
+        self.assertEqual(plan["reward_mix_id"], 2398121714)
+        self.assertEqual(plan["activities"], [170839374])
+        self.assertEqual(plan["max_requests"], 1)
+        err_out = io.StringIO()
+        with contextlib.redirect_stderr(err_out), contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaises(SystemExit) as ctx:
+                cli.main([*self.base, "--mix-id", "12345", "--confirm-send"])
+        self.assertEqual(ctx.exception.code, 2)
+        self.assertIn("invalid choice", err_out.getvalue())
 
 
 if __name__ == "__main__":

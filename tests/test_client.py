@@ -456,5 +456,101 @@ class RepeatedRedeemTests(unittest.TestCase):
                 self.assertEqual(opener.calls, [])
 
 
+class RewardMixSelectionTests(unittest.TestCase):
+    def test_known_reward_mix_mapping_covers_all_four_ids(self) -> None:
+        self.assertEqual(client.REWARD_MIX_TO_ACTIVITY, {
+            2254107389: 2140130854,
+            1276729503: 170839374,
+            2398121714: 170839374,
+            3608481516: 1967761220,
+        })
+        self.assertEqual(client.KNOWN_REWARD_MIX_IDS, (2254107389, 1276729503, 2398121714, 3608481516))
+        self.assertEqual(client.DEFAULT_REWARD_MIX_ID, 2254107389)
+        for mix_id, activity_id in client.REWARD_MIX_TO_ACTIVITY.items():
+            self.assertEqual(client.activity_for_reward_mix(mix_id), activity_id)
+        for bad in (0, 1, 2140130854, True, False, "2254107389", 2254107389.0, None):
+            with self.subTest(bad=bad):
+                with self.assertRaises(client.ClientError):
+                    client.activity_for_reward_mix(bad)  # type: ignore[arg-type]
+
+    def test_each_reward_mix_sends_one_activity_per_pass_and_nothing_else(self) -> None:
+        for mix_id, expected_activity in client.REWARD_MIX_TO_ACTIVITY.items():
+            with self.subTest(mix_id=mix_id):
+                rewards = [[mix_id], [mix_id], [mix_id]]
+                opener = SequenceOpener([
+                    FakeResponse(200, {"HashStatus": "SignatureValid"}, success_body(r))
+                    for r in rewards
+                ])
+                sleeps: list[float] = []
+                report = client.redeem_passes(
+                    token=TOKEN, keyblock=BLOCK, ua=UA, key_id=KEY_ID,
+                    passes=3, pass_interval=5.0, timeout=9.0, delay=0.25,
+                    reward_mix_id=mix_id, opener=opener, sleep=sleeps.append,
+                )
+                self.assertTrue(report["ok"])
+                self.assertEqual(report["reward_mix_id"], mix_id)
+                self.assertEqual(report["activity_total"], 3)
+                self.assertEqual(report["requests_sent"], 3)
+                self.assertEqual(report["passes_completed"], 3)
+                self.assertEqual([item["pass_index"] for item in report["activities"]], [1, 2, 3])
+                self.assertEqual([json.loads(req.data)["activityId32"] for req, _timeout in opener.calls], [expected_activity] * 3)
+                # One request per pass: no within-pass delay; only two cooldowns.
+                self.assertEqual(sleeps, [5.0, 5.0])
+
+    def test_single_reward_pass_sends_exactly_one_request(self) -> None:
+        opener = SequenceOpener([FakeResponse(200, {"HashStatus": "SignatureValid"}, success_body([2254107389]))])
+        report = client.redeem_passes(
+            token=TOKEN, keyblock=BLOCK, ua=UA, key_id=KEY_ID, reward_mix_id=2254107389,
+            passes=1, pass_interval=25.0, timeout=9.0, delay=0.75, opener=opener, sleep=lambda _: self.fail("no wait needed"),
+        )
+        self.assertTrue(report["ok"])
+        self.assertEqual(report["activity_total"], 1)
+        self.assertEqual(report["requests_sent"], 1)
+        self.assertEqual([json.loads(req.data)["activityId32"] for req, _t in opener.calls], [2140130854])
+        self.assertEqual(report["reward_mix_id"], 2254107389)
+        self.assertNotIn(TOKEN, json.dumps(report))
+
+    def test_selected_reward_failure_stops_without_trying_other_rewards(self) -> None:
+        opener = SequenceOpener([FakeResponse(200, {"HashStatus": "SignatureValid"}, b'{"rewards":[]}')])
+        sleeps: list[float] = []
+        report = client.redeem_passes(
+            token=TOKEN, keyblock=BLOCK, ua=UA, key_id=KEY_ID, reward_mix_id=3608481516,
+            passes=5, pass_interval=3.0, delay=0.25, opener=opener, sleep=sleeps.append,
+        )
+        self.assertFalse(report["ok"])
+        self.assertEqual(report["reward_mix_id"], 3608481516)
+        self.assertEqual(report["activity_total"], 5)
+        self.assertEqual(report["requests_sent"], 1)
+        self.assertEqual(report["stopped_reason"], "no_rewards")
+        self.assertEqual([json.loads(req.data)["activityId32"] for req, _t in opener.calls], [1967761220])
+        self.assertEqual(sleeps, [])
+
+    def test_invalid_or_conflicting_reward_selection_never_calls_opener(self) -> None:
+        for bad in (0, 1, True, "2254107389", 2254107389.5):
+            with self.subTest(bad=bad):
+                opener = SequenceOpener([])
+                with self.assertRaises(client.ClientError):
+                    client.redeem_passes(
+                        token=TOKEN, keyblock=BLOCK, ua=UA, key_id=KEY_ID,
+                        reward_mix_id=bad, opener=opener,  # type: ignore[arg-type]
+                    )
+                self.assertEqual(opener.calls, [])
+        opener = SequenceOpener([])
+        with self.assertRaises(client.ClientError):
+            client.redeem_passes(
+                token=TOKEN, keyblock=BLOCK, ua=UA, key_id=KEY_ID,
+                reward_mix_id=2254107389, activities=client.KNOWN_ACTIVITIES, opener=opener,
+            )
+        self.assertEqual(opener.calls, [])
+        # Supplying the exact matching single activity remains a supported low-level path.
+        opener2 = SequenceOpener([FakeResponse(200, {"HashStatus": "SignatureValid"}, success_body([2254107389]))])
+        report = client.redeem_passes(
+            token=TOKEN, keyblock=BLOCK, ua=UA, key_id=KEY_ID,
+            reward_mix_id=2254107389, activities=(2140130854,), opener=opener2,
+        )
+        self.assertTrue(report["ok"])
+        self.assertEqual(len(opener2.calls), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

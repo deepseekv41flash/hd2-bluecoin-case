@@ -305,7 +305,8 @@ def describe_stopped_reason(report: dict) -> str:
                 f"计划的 {passes_requested} 轮全部完成，所有请求均被服务器接受并返回奖励。"
                 "奖励由服务器决定，不保证未来可用或可重复领取。"
             )
-        return "本次通过的三条请求均被服务器接受并返回奖励。奖励由服务器决定，不保证未来可用或重复领取。"
+        sent = int(report.get("requests_sent") or len(items) or 1)
+        return f"本次发送的 {sent} 条请求均被服务器接受并返回奖励。奖励由服务器决定，不保证未来可用或重复领取。"
     last = items[-1] if items else None
     reason_label = reasons.get(str(reason), str(reason))
     if report.get("rate_limited") or (isinstance(last, dict) and last.get("status") == 429):
@@ -342,6 +343,7 @@ def sanitize_report(report: dict | None, *, token: str | None = None) -> dict | 
         "passes_requested": report.get("passes_requested", 1),
         "passes_completed": report.get("passes_completed"),
         "pass_interval_seconds": report.get("pass_interval_seconds"),
+        "reward_mix_id": report.get("reward_mix_id"),
         "rate_limited": bool(report.get("rate_limited", False)),
         "cancelled": bool(report.get("cancelled", False)),
         "activities": [],

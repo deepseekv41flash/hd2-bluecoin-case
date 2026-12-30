@@ -6,9 +6,27 @@
 >
 > **前基线提交**：`fb54720b100205a5702f3a04366d382d1b8b3fd0`（`0.2.0-rc.1`）；rc.2 的代码/构建提交为 `59748bf96fab28d057d405543112ea091442d043`，最终文档提交以 `git log` 为准；下方 rc.1/0.2.0 记录保留为已验证基线
 >
-> **版本与形态**：`0.3.0-rc.2`，Python 3.11+ / Windows CLI + Tkinter/ttk 单窗口 GUI + PyInstaller onedir 便携包（本地构建）。**2026-12-30 已在自有测试号完成 rc.2 冻结 CLI 与 env-gated GUI live：全新解压路径先创建窄防火墙规则再监听，未新增 Windows 自动询问规则；CLI/GUI 抓包清理、GUI 1 轮 3/3 rewarded、状态 ready。** rc.1 的 180 秒排空/多轮/限流结果见 evidence §7；rc.2 防火墙修复与构建指纹见下方最新交接和 evidence §8。**已发布首个 GitHub 预发布版 [v0.3.0-rc.2](https://github.com/deepseekv41flash/hd2-bluecoin-case/releases/tag/v0.3.0-rc.2)：合并便携包 + CLI-only + GUI-only ZIP + SHA256SUMS**；未做代码签名、无自动更新**
+> **当前版本与形态**：`0.4.0-alpha.1`（发送单选奖励候选）；rc.2 的 `0.3.0-rc.2` 是前一个已发布预发布版，Python 3.11+ / Windows CLI + Tkinter/ttk 单窗口 GUI + PyInstaller onedir 便携包（本地构建）。**2026-12-30 已在自有测试号完成 rc.2 冻结 CLI 与 env-gated GUI live：全新解压路径先创建窄防火墙规则再监听，未新增 Windows 自动询问规则；CLI/GUI 抓包清理、GUI 1 轮 3/3 rewarded、状态 ready。** rc.1 的 180 秒排空/多轮/限流结果见 evidence §7；rc.2 防火墙修复与构建指纹见下方最新交接和 evidence §8。**已发布首个 GitHub 预发布版 [v0.3.0-rc.2](https://github.com/deepseekv41flash/hd2-bluecoin-case/releases/tag/v0.3.0-rc.2)：合并便携包 + CLI-only + GUI-only ZIP + SHA256SUMS**；未做代码签名、无自动更新**
 
 这份文档给下一会话或下一位维护者直接接手用。聊天记录不是前提；先读本文，再按需查 [README](../README.md)、[SECURITY](../SECURITY.md)、[evidence](evidence.md)、[CHANGELOG](../CHANGELOG.md) 和源码。
+
+## 0.4.0-alpha.1 最新交接（2026-12-30，优先阅读）
+
+> 本段优先于下方 rc.2/rc.1/0.2.0 记录。rc.2 的历史验证仍有效（防火墙、180s排空等未改动），但“每轮三个活动/60条”的旧发送机制与旧 live 数据均为历史，不再是当前行为。
+
+### 本次变更：每轮单选一种奖励 mixId
+
+- 根因/需求：用户要求单轮只选择一种 `mixId` 发送，可经 CLI 参数或 GUI 选项选择；旧 `redeem` 默认一轮向3个活动各发一条。
+- `hd2bluecoin/client.py`：新增常量 `SUPER_CREDITS_MIX_ID=2254107389`、`MEDALS_AVAILABLE_MIX_ID=1276729503`、`MEDALS_TOTAL_MIX_ID=2398121714`、`REQUISITION_MIX_ID=3608481516`、`REWARD_MIX_TO_ACTIVITY`（2254→2140130854；1276→170839374；2398→170839374；3608→1967761220）、`KNOWN_REWARD_MIX_IDS`、`DEFAULT_REWARD_MIX_ID=2254107389`、`activity_for_reward_mix()`。`redeem_passes(..., reward_mix_id=...)` 每轮只发映射的唯一活动1条；两个奖章 ID 是同一活动的别名，响应总同时含可用余额+累计总数，不能拆开请求。报告新增顶层 `reward_mix_id`；`activity_total=passes`。低层 `activities=` 通用路径保留供测试/高级调用，产品 CLI/GUI 不再使用它。
+- `hd2bluecoin/cli.py`：`redeem --mix-id MIX_ID`（别名 `--reward-mix-id`）`type=int, choices=KNOWN_REWARD_MIX_IDS, default=2254107389`；非法值 argparse 退出2不联网。dry-run/确认人工输出显示所选 mixId/唯一活动/每轮1条；报告和 `--json` 含 `reward_mix_id`。`--delay` 保留兼容低层多请求 API，单选路径无轮内延迟。
+- `hd2bluecoin/gui.py`：`REWARD_OPTIONS`/`REWARD_LABELS`/`reward_mix_from_label`；预演页新增只读 `ttk.Combobox`（super credits、medals balance、requisition、medals total alias）绑定 `reward_choice_var`。默认超级货币，`_reset_to_start` 复位。确认框明确列出所选奖励label/mixId/活动、每轮1条/最多passes条、冷却；选择奖章任一项时提示两计数同响应。`_start_sending()` 传 `reward_mix_id`，保存 `send_reward_mix_id` 用于发送/结果文案与诊断；结果表不再构造旧三活动占位行。
+- `hd2bluecoin/gui_model.py`：`describe_stopped_reason` 成功不再写死“三条请求”，用 `requests_sent`；`sanitize_report` 保留 `reward_mix_id`。`gui_live_test.py` 新增维护者env `HD2_BLUECOIN_GUI_LIVE_MIX_ID`（默认2254），预览状态记录 `reward_mix_id`/`activity_id` 并设置下拉选项。
+- 版本 `0.4.0-alpha.1`（`__init__.py`/`pyproject.toml`）；README/SECURITY/CHANGELOG 当前说明已改为单奖励机制。已发布 rc.2 资产与历史 live 不改写。
+
+### 验证与下一步
+
+- 离线 **133 项** unittest通过（新增10）：四 mixId 映射/非法、每轮只请求唯一活动、单轮1条、多轮=轮数条且无轮内延迟、失败不尝试其他奖励、CLI默认/所有选项/别名/非法、GUI四选项/只读下拉/奖章别名确认/发送kwargs/脱敏报告等。
+- 尚未做0.4.0-alpha.1真实发送live或冻结构建；下一步：全量compileall/hygiene/diff → commit/push/CI → `python tools/build_portable.py`（需没有正在运行的 dist GUI占用）→ 新版本离线冻结果与文档/发布（如环境允许）。注意：构建脚本只产合并包；若发布 CLI/GUI-only，可像 rc.2 一样从同一已验证 dist 目录派生，只在私有脚本加 `EDITION.txt`。
 
 ## 0.3.0-rc.2 最新交接（2026-12-30，优先阅读）
 

@@ -34,7 +34,8 @@ class SanitizationTests(unittest.TestCase):
     def test_sanitize_report_drops_signature_payload_hashes_and_account_fields(self) -> None:
         report = {
             "ok": True, "host": API_HOST, "path": "/api/Operation/Mission/ActivityV2", "method": "POST",
-            "key_id": "t8w6", "keyblock_bytes": 512, "activity_total": 3, "requests_sent": 1,
+            "key_id": "t8w6", "keyblock_bytes": 512, "activity_total": 1, "requests_sent": 1,
+            "reward_mix_id": 2254107389, "passes_requested": 1, "passes_completed": 1,
             "stopped_reason": None, "token_masked": "sha8=deadbeef", "ua_sha256": "ua-hash",
             "activities": [{
                 "activity_id": 2140130854, "status": 200, "hash_status": "SignatureValid",
@@ -52,6 +53,7 @@ class SanitizationTests(unittest.TestCase):
         for forbidden in ("secret-signature", "uniqueId", "req-hash", "resp-hash", "platformAccountId",
                           "ua_sha256", "token_masked", TOKEN, "x_signature", "request_payload"):
             self.assertNotIn(forbidden, text)
+        self.assertEqual(out["reward_mix_id"], 2254107389)
         self.assertEqual(out["activities"][0]["rewards"], [{"mixId": 1, "amount": 2}])
         self.assertEqual(out["activities"][0]["status"], 200)
         self.assertIn("<redacted-session>", out["activities"][0]["network_error"])
@@ -187,7 +189,10 @@ class ErrorTranslationTests(unittest.TestCase):
 
     def test_stopped_reason_summary(self) -> None:
         ok = {"stopped_reason": None, "activities": []}
-        self.assertIn("三条请求均被服务器接受", gm.describe_stopped_reason(ok))
+        self.assertIn("本次发送的 1 条请求均被服务器接受", gm.describe_stopped_reason(ok))
+        one = {"stopped_reason": None, "passes_requested": 1, "passes_completed": 1,
+               "requests_sent": 1, "activity_total": 1, "activities": [{"activity_id": 2140130854}]}
+        self.assertIn("本次发送的 1 条请求均被服务器接受", gm.describe_stopped_reason(one))
         report = {"stopped_reason": "no_rewards", "activities": [{"activity_id": 170839374, "status": 200, "accepted": True, "rewarded": False}]}
         text = gm.describe_stopped_reason(report)
         self.assertIn("没有奖励", text)
@@ -232,12 +237,14 @@ class ErrorTranslationTests(unittest.TestCase):
         report = {
             "ok": False, "passes_requested": 3, "passes_completed": 1, "pass_interval_seconds": 2.5,
             "rate_limited": True, "cancelled": False, "stopped_reason": "not_accepted",
-            "activities": [{"activity_id": 2140130854, "pass_index": 2, "status": 429,
+            "reward_mix_id": 3608481516,
+            "activities": [{"activity_id": 1967761220, "pass_index": 2, "status": 429,
                             "accepted": False, "rewarded": False, "retry_after": "12",
                             "x_signature": "sig-secret", "request_payload": {"uniqueId": 1}}],
         }
         out = gm.sanitize_report(report, token=TOKEN)
         assert out is not None
+        self.assertEqual(out["reward_mix_id"], 3608481516)
         self.assertEqual(out["passes_requested"], 3)
         self.assertEqual(out["passes_completed"], 1)
         self.assertTrue(out["rate_limited"])

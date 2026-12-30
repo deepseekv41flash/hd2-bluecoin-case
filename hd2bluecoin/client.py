@@ -32,8 +32,26 @@ LEGACY_UA = "Stingray WIN64 : stingray:46805 437a3d445f9df7662b60086ac8ae3c65b5c
 LEGACY_KEY_ID = "t8w6"
 
 # The three built-in activity IDs that returned server-side rewards during
-# the 2026-12-13 test-account run. The client performs one pass over these.
+# the 2026-12-13 test-account run. Low-level helpers still accept arbitrary
+# activity tuples; product sends select exactly one reward mixId per pass.
 KNOWN_ACTIVITIES: tuple[int, ...] = (2140130854, 170839374, 1967761220)
+
+# Observed reward currencies returned by the three known activities.  Medals
+# are reported twice by the same response: 1276729503 is the spendable medal
+# balance and 2398121714 is the cumulative total-medals counter.  They cannot
+# be requested separately, so either medal ID selects activity 170839374.
+SUPER_CREDITS_MIX_ID = 2254107389
+MEDALS_AVAILABLE_MIX_ID = 1276729503
+MEDALS_TOTAL_MIX_ID = 2398121714
+REQUISITION_MIX_ID = 3608481516
+REWARD_MIX_TO_ACTIVITY: dict[int, int] = {
+    SUPER_CREDITS_MIX_ID: 2140130854,
+    MEDALS_AVAILABLE_MIX_ID: 170839374,
+    MEDALS_TOTAL_MIX_ID: 170839374,
+    REQUISITION_MIX_ID: 1967761220,
+}
+KNOWN_REWARD_MIX_IDS: tuple[int, ...] = tuple(REWARD_MIX_TO_ACTIVITY)
+DEFAULT_REWARD_MIX_ID = SUPER_CREDITS_MIX_ID
 DEFAULT_DELAY_SECONDS = 0.75
 MAX_PASSES = 20
 DEFAULT_PASS_INTERVAL_SECONDS = 25.0
@@ -90,6 +108,19 @@ def _check_activity_id(activity_id: int) -> None:
 def _check_u32_value(value: int, name: str) -> None:
     if not isinstance(value, int) or isinstance(value, bool) or not (1 <= value <= 0xFFFFFFFF):
         raise ClientError(f"{name} must be an unsigned 32-bit non-zero integer")
+
+
+def activity_for_reward_mix(mix_id: int) -> int:
+    """Return the one ActivityV2 ID that yields the selected reward mixId.
+
+    Both medal IDs are aliases for the same activity and always arrive as a
+    pair (spendable balance + cumulative total).  Other mixIds are refused;
+    there is no guessing or fallback to the historical three-request pass.
+    """
+    if not isinstance(mix_id, int) or isinstance(mix_id, bool) or mix_id not in REWARD_MIX_TO_ACTIVITY:
+        allowed = ", ".join(str(value) for value in KNOWN_REWARD_MIX_IDS)
+        raise ClientError(f"reward_mix_id must be one of: {allowed}")
+    return REWARD_MIX_TO_ACTIVITY[mix_id]
 
 
 def _validate_headers(*, token: str, ua: str, key_id: str) -> None:
@@ -408,24 +439,40 @@ def redeem_passes(
     keyblock: bytes,
     ua: str = LEGACY_UA,
     key_id: str = LEGACY_KEY_ID,
-    activities: tuple[int, ...] | list[int] = KNOWN_ACTIVITIES,
+    activities: tuple[int, ...] | list[int] | None = None,
     timeout: float = 20.0,
     delay: float = DEFAULT_DELAY_SECONDS,
     passes: int = 1,
     pass_interval: float = DEFAULT_PASS_INTERVAL_SECONDS,
+    reward_mix_id: int | None = None,
     opener=None,
     sleep=time.sleep,
     cancel_event=None,
 ) -> dict:
     """Run an explicitly requested, bounded number of sequential passes.
 
-    The same session token is reused for every pass; every request still gets
-    fresh random fields and a fresh signature.  A failed/empty-reward/HTTP 429
-    request stops the whole run immediately and is never retried.  Cancellation
-    is cooperative: it prevents a new pass and can interrupt the cooldown, but
+    Product callers pass ``reward_mix_id``; each pass then sends exactly one
+    signed POST for the selected reward's activity.  ``2398121714`` and
+    ``1276729503`` are aliases for the same medals activity (the server returns
+    both counters together).  The lower-level ``activities`` tuple remains for
+    tests/custom callers; when both are supplied they must agree.  The same
+    session token is reused for every pass; every request gets fresh random
+    fields and a fresh signature.  A failed/empty-reward/HTTP 429 request
+    stops the whole run immediately and is never retried.  Cancellation is
+    cooperative: it prevents a new pass and can interrupt the cooldown, but
     lets an in-flight pass finish.
     """
-    activities = tuple(activities)
+    if reward_mix_id is not None:
+        selected_activity = activity_for_reward_mix(reward_mix_id)
+        if activities is not None and tuple(activities) != (selected_activity,):
+            raise ClientError("activities conflicts with reward_mix_id; supply only reward_mix_id")
+        activities = (selected_activity,)
+    elif activities is None:
+        # Backward-compatible low-level default; the CLI and GUI always pass
+        # reward_mix_id and therefore send one request per pass.
+        activities = KNOWN_ACTIVITIES
+    else:
+        activities = tuple(activities)
     validate_run_inputs(
         token=token, ua=ua, key_id=key_id, keyblock=keyblock,
         activities=activities, timeout=timeout, delay=delay,
@@ -485,6 +532,7 @@ def redeem_passes(
         "passes_requested": passes,
         "passes_completed": completed,
         "pass_interval_seconds": float(pass_interval),
+        "reward_mix_id": reward_mix_id,
         "rate_limited": rate_limited,
         "cancelled": cancelled,
     }

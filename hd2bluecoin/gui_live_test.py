@@ -26,7 +26,9 @@ from pathlib import Path
 from typing import Any
 
 from . import __version__, gui_model as gm
-from .client import DEFAULT_PASS_INTERVAL_SECONDS, KNOWN_ACTIVITIES
+from .client import (
+    DEFAULT_PASS_INTERVAL_SECONDS, DEFAULT_REWARD_MIX_ID, activity_for_reward_mix,
+)
 
 
 class LiveTestController:
@@ -45,6 +47,8 @@ class LiveTestController:
                 "HD2_BLUECOIN_GUI_LIVE_PASS_INTERVAL", f"{DEFAULT_PASS_INTERVAL_SECONDS:g}"
             ),
         )
+        self.live_mix_id = int(os.environ.get("HD2_BLUECOIN_GUI_LIVE_MIX_ID", str(DEFAULT_REWARD_MIX_ID)))
+        self.live_activity_id = activity_for_reward_mix(self.live_mix_id)
         self.started_at = time.monotonic()
         self.started = False
         self.armed_notified = False
@@ -175,10 +179,13 @@ class LiveTestController:
                 self.preview_info = {
                     "token_sha8": app.token_sha8,
                     "keyblock_bytes": len(app.keyblock or b""),
-                    "known_activities": list(KNOWN_ACTIVITIES),
+                    "reward_mix_id": self.live_mix_id,
+                    "activity_id": self.live_activity_id,
                     "passes_requested": self.live_passes,
                     "pass_interval_seconds": self.live_pass_interval,
                 }
+                from . import gui as gui_module_labels
+                app.reward_choice_var.set(gui_module_labels.REWARD_LABELS[self.live_mix_id])
                 app.passes_var.set(str(self.live_passes))
                 app.pass_interval_var.set(f"{self.live_pass_interval:g}")
                 self._write(

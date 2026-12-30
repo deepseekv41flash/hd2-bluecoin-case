@@ -11,49 +11,55 @@ import uuid
 from pathlib import Path
 from unittest import mock
 
-from hd2bluecoin import gui, gui_model as gm
+from hd2bluecoin import client, gui, gui_model as gm
 from hd2bluecoin.capture import CaptureError, CaptureEvent, CaptureResult
 
 TOKEN = str(uuid.uuid5(uuid.NAMESPACE_URL, "hd2-bluecoin-case-test/gui-flow"))
 BLOCK = bytes((index * 13 + 5) & 255 for index in range(512))
 
 
-def sample_report() -> dict:
+def sample_report(mix_id: int = client.DEFAULT_REWARD_MIX_ID) -> dict:
+    activity_id = client.activity_for_reward_mix(mix_id)
+    if mix_id == client.SUPER_CREDITS_MIX_ID:
+        rewards = [{"mixId": 2254107389, "amount": 10}]
+    elif mix_id in (client.MEDALS_AVAILABLE_MIX_ID, client.MEDALS_TOTAL_MIX_ID):
+        rewards = [{"mixId": 1276729503, "amount": 2}, {"mixId": 2398121714, "amount": 2}]
+    else:
+        rewards = [{"mixId": 3608481516, "amount": 100}]
     return {
         "ok": True, "host": "api.live.prod.thehelldiversgame.com",
         "path": "/api/Operation/Mission/ActivityV2", "method": "POST",
         "token_masked": "<session UUID, 36 chars, sha8=deadbeef>",
         "key_id": "t8w6", "ua_sha256": "ua-hash", "keyblock_bytes": 512,
-        "activity_total": 3, "requests_sent": 3, "stopped_reason": None,
-        "activities": [
-            {
-                "activity_id": activity_id, "status": 200, "hash_status": "SignatureValid",
-                "accepted": True, "rewarded": True,
-                "rewards": [{"mixId": 100 + index, "amount": 3}],
-                "ct": 1700000000000000 + index, "x_signature": "sig-secret" + str(index),
-                "request_payload": {"uniqueId": 99 + index}, "request_body_sha256": "r" * 64,
-                "response_bytes": 99, "response_sha256": "s" * 64,
-                "elapsed_seconds": 0.1, "network_error": None,
-            }
-            for index, activity_id in enumerate((2140130854, 170839374, 1967761220))
-        ],
+        "activity_total": 1, "requests_sent": 1, "stopped_reason": None,
+        "passes_requested": 1, "passes_completed": 1,
+        "pass_interval_seconds": client.DEFAULT_PASS_INTERVAL_SECONDS,
+        "reward_mix_id": mix_id, "rate_limited": False, "cancelled": False,
+        "activities": [{
+            "activity_id": activity_id, "pass_index": 1,
+            "status": 200, "hash_status": "SignatureValid",
+            "accepted": True, "rewarded": True, "rewards": rewards,
+            "ct": 1700000000000000, "x_signature": "sig-secret",
+            "request_payload": {"uniqueId": 99}, "request_body_sha256": "r" * 64,
+            "response_bytes": 99, "response_sha256": "s" * 64,
+            "elapsed_seconds": 0.1, "network_error": None,
+        }],
     }
 
 
-def sample_repeat_report() -> dict:
-    report = sample_report()
-    activities = [{**item, "pass_index": 1} for item in report["activities"]]
+def sample_repeat_report(mix_id: int = client.REQUISITION_MIX_ID) -> dict:
+    report = sample_report(mix_id)
+    first = report["activities"][0]
     limited = {
-        **report["activities"][0], "pass_index": 2, "status": 429,
+        **first, "pass_index": 2, "status": 429,
         "accepted": False, "rewarded": False, "rewards": [],
         "hash_status": None, "retry_after": "12",
     }
-    activities.append(limited)
     report.update({
-        "ok": False, "activity_total": 6, "requests_sent": 4,
+        "ok": False, "activity_total": 2, "requests_sent": 2,
         "stopped_reason": "not_accepted", "passes_requested": 2,
         "passes_completed": 1, "pass_interval_seconds": 1.5,
-        "rate_limited": True, "cancelled": False, "activities": activities,
+        "rate_limited": True, "cancelled": False, "activities": [first, limited],
     })
     return report
 
@@ -205,8 +211,11 @@ class GuiFlowTests(unittest.TestCase):
         self.assertEqual(call["keyblock"], BLOCK)
         self.assertEqual(call["passes"], 1)
         self.assertEqual(call["pass_interval"], gui.DEFAULT_PASS_INTERVAL_SECONDS)
+        self.assertEqual(call["reward_mix_id"], client.DEFAULT_REWARD_MIX_ID)
+        self.assertNotIn("activities", call)
         self.assertIsInstance(call["cancel_event"], threading.Event)
-        self.assertEqual(app.report["requests_sent"], 3)
+        self.assertEqual(app.report["requests_sent"], 1)
+        self.assertEqual(app.reward_choice_var.get(), gui.DEFAULT_REWARD_LABEL)
         self.assertIn("已完成", app.status_title.cget("text"))
 
         snapshot = app._diagnostics_snapshot()
@@ -215,7 +224,8 @@ class GuiFlowTests(unittest.TestCase):
         self.assertNotIn("sig-secret", text)
         self.assertNotIn("uniqueId", text)
         self.assertNotIn("192.168.1.5", text)
-        self.assertEqual(snapshot["report"]["activities"][0]["rewards"], [{"mixId": 100, "amount": 3}])
+        self.assertEqual(snapshot["report"]["reward_mix_id"], client.DEFAULT_REWARD_MIX_ID)
+        self.assertEqual(snapshot["report"]["activities"][0]["rewards"], [{"mixId": 2254107389, "amount": 10}])
         self.assertEqual(snapshot["capture"]["outcome"]["token_sha8"], app.token_sha8)
 
         app._reset_to_start()
@@ -223,6 +233,7 @@ class GuiFlowTests(unittest.TestCase):
         self.assertIsNone(app.token)
         self.assertIsNone(app.keyblock)
         self.assertIsNone(app.report)
+        self.assertEqual(app.reward_choice_var.get(), gui.DEFAULT_REWARD_LABEL)
 
     def test_cancel_while_armed_returns_to_start_with_system_restored(self) -> None:
         self.backend.block_until_cancel = True
@@ -294,27 +305,33 @@ class GuiFlowTests(unittest.TestCase):
         app._start_capture()
         self._pump(lambda: app.phase == "preview" and not app.busy)
         self.backend.report = sample_repeat_report()
+        app.reward_choice_var.set(gui.REWARD_LABELS[client.REQUISITION_MIX_ID])
         app.passes_var.set("2")
         app.pass_interval_var.set("1.5")
         with mock.patch.object(gui.messagebox, "askyesno", return_value=True) as ask:
             app._confirm_and_send()
         ask.assert_called_once()
         self.assertEqual(ask.call_args.kwargs.get("default"), "no")
-        self.assertIn("2 轮", ask.call_args.kwargs.get("message", ""))
+        message = ask.call_args.kwargs.get("message", "")
+        self.assertIn("2 轮", message)
+        self.assertIn("3608481516", message)
         self._pump(lambda: app.phase == "result" and not app.busy)
         self.assertEqual(len(self.backend.redeem_calls), 1)
         call = self.backend.redeem_calls[0]
         self.assertEqual(call["token"], TOKEN)
         self.assertEqual(call["passes"], 2)
         self.assertEqual(call["pass_interval"], 1.5)
+        self.assertEqual(call["reward_mix_id"], client.REQUISITION_MIX_ID)
+        self.assertNotIn("activities", call)
         self.assertIn("429", app.status_title.cget("text"))
         tree = app._body_refs["result_tree"]
         values = [tree.item(item_id, "values") for item_id in tree.get_children()]
-        self.assertEqual(len(values), 6)
-        self.assertEqual(values[3][0], "2")
-        self.assertEqual(values[3][3], "429")
-        self.assertEqual(values[3][5], "未接受")
-        self.assertEqual(values[5][5], "未发送（已停止）")
+        self.assertEqual(len(values), 2)
+        self.assertEqual(values[0][0], "1")
+        self.assertIn("3608481516 × 100", values[0][6])
+        self.assertEqual(values[1][0], "2")
+        self.assertEqual(values[1][3], "429")
+        self.assertEqual(values[1][5], "未接受")
         self.assertIn("HTTP 429", gm.describe_stopped_reason(app.report or {}))
         snapshot = app._diagnostics_snapshot()
         dumped = json.dumps(snapshot, ensure_ascii=False)
@@ -322,9 +339,11 @@ class GuiFlowTests(unittest.TestCase):
         self.assertNotIn("sig-secret", dumped)
         self.assertTrue(snapshot["report"]["rate_limited"])
         self.assertEqual(snapshot["report"]["passes_completed"], 1)
+        self.assertEqual(snapshot["report"]["reward_mix_id"], client.REQUISITION_MIX_ID)
         app._reset_to_start()
         self.assertEqual(app.passes_var.get(), "1")
         self.assertEqual(app.pass_interval_var.get(), f"{gui.DEFAULT_PASS_INTERVAL_SECONDS:g}")
+        self.assertEqual(app.reward_choice_var.get(), gui.DEFAULT_REWARD_LABEL)
 
     def test_invalid_repeat_plan_blocks_send_without_network(self) -> None:
         app = self.app
@@ -334,6 +353,69 @@ class GuiFlowTests(unittest.TestCase):
         app._render()
         # Spinbox clamps values set before it exists; user edits happen after render.
         app.passes_var.set("0")
+        with mock.patch.object(gui.messagebox, "showwarning") as warn, \
+             mock.patch.object(gui.messagebox, "askyesno") as ask:
+            app._confirm_and_send()
+        warn.assert_called_once()
+        ask.assert_not_called()
+        self.assertEqual(self.backend.redeem_calls, [])
+        self.assertEqual(app.phase, "preview")
+
+    def test_gui_reward_options_map_all_mixids_and_unknown_is_rejected(self) -> None:
+        self.assertEqual([mix_id for mix_id, _label in gui.REWARD_OPTIONS],
+                         [2254107389, 1276729503, 3608481516, 2398121714])
+        for mix_id, label in gui.REWARD_OPTIONS:
+            self.assertIn(str(mix_id), label)
+            self.assertIn(str(client.activity_for_reward_mix(mix_id)), label)
+            self.assertEqual(gui.reward_mix_from_label(label), mix_id)
+        with self.assertRaises(ValueError):
+            gui.reward_mix_from_label("not a reward option")
+
+    def test_medal_total_alias_selects_one_activity_and_explains_pair(self) -> None:
+        app = self.app
+        app._start_capture()
+        self._pump(lambda: app.phase == "preview" and not app.busy)
+        self.assertIsNotNone(getattr(app, "reward_combo", None))
+        self.assertEqual(str(app.reward_combo.cget("state")), "readonly")
+        self.assertEqual(tuple(app.reward_combo.cget("values")), tuple(label for _mix, label in gui.REWARD_OPTIONS))
+        self.assertEqual(app._selected_reward_mix_id(), client.DEFAULT_REWARD_MIX_ID)
+        self.backend.report = sample_report(client.MEDALS_TOTAL_MIX_ID)
+        app.reward_choice_var.set(gui.REWARD_LABELS[client.MEDALS_TOTAL_MIX_ID])
+        self.assertEqual(app._selected_reward_mix_id(), client.MEDALS_TOTAL_MIX_ID)
+        with mock.patch.object(gui.messagebox, "askyesno", return_value=True) as ask:
+            app._confirm_and_send()
+        ask.assert_called_once()
+        message = ask.call_args.kwargs.get("message", "")
+        self.assertIn("2398121714", message)
+        self.assertIn("170839374", message)
+        self.assertIn("每轮仅 1 条签名 POST", message)
+        self.assertIn("同一个活动", message)
+        self.assertIn("同时包含可用奖章与累计总数", message)
+        self._pump(lambda: app.phase == "result" and not app.busy)
+        self.assertEqual(len(self.backend.redeem_calls), 1)
+        call = self.backend.redeem_calls[0]
+        self.assertEqual(call["reward_mix_id"], client.MEDALS_TOTAL_MIX_ID)
+        self.assertEqual(call["passes"], 1)
+        self.assertNotIn("activities", call)
+        self.assertEqual(app.report["requests_sent"], 1)
+        self.assertEqual([r["mixId"] for r in app.report["activities"][0]["rewards"]], [1276729503, 2398121714])
+        tree = app._body_refs["result_tree"]
+        values = [tree.item(item_id, "values") for item_id in tree.get_children()]
+        self.assertEqual(len(values), 1)
+        self.assertIn("170839374", str(values[0][2]))
+        self.assertIn("1276729503 × 2", values[0][6])
+        self.assertIn("2398121714 × 2", values[0][6])
+        diag = "\n".join(app.diag_lines)
+        self.assertIn("reward_mix_id=2398121714, activity_id=170839374", diag)
+        self.assertIn("reward_mix_id=2398121714", diag[diag.rfind("[send] finished"):])
+
+    def test_invalid_gui_reward_selection_blocks_send_without_network(self) -> None:
+        app = self.app
+        app.token = TOKEN
+        app.keyblock = BLOCK
+        app.phase = "preview"
+        app._render()
+        app.reward_choice_var.set("未知奖励")
         with mock.patch.object(gui.messagebox, "showwarning") as warn, \
              mock.patch.object(gui.messagebox, "askyesno") as ask:
             app._confirm_and_send()
@@ -355,7 +437,9 @@ class GuiFlowTests(unittest.TestCase):
         app.busy = True
         app.phase = "sending"
         app.send_passes_requested = 3
+        app.send_reward_mix_id = client.DEFAULT_REWARD_MIX_ID
         app._render()
+        self.assertIn("每轮仅发送所选 mixId 2254107389", app.status_detail.cget("text"))
         app._cancel_sending()
         self.assertTrue(original.is_set())
         self.assertIn("停止后续轮次", app.status_title.cget("text"))

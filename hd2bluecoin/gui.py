@@ -24,8 +24,10 @@ from .capture import (
     cleanup_stale_capture, token_sha8,
 )
 from .client import (
-    DEFAULT_DELAY_SECONDS, DEFAULT_PASS_INTERVAL_SECONDS, KNOWN_ACTIVITIES,
-    LEGACY_KEY_ID, LEGACY_UA, MAX_PASSES, redeem_passes, validate_run_inputs,
+    DEFAULT_DELAY_SECONDS, DEFAULT_PASS_INTERVAL_SECONDS, DEFAULT_REWARD_MIX_ID,
+    LEGACY_KEY_ID, LEGACY_UA, MAX_PASSES, MEDALS_AVAILABLE_MIX_ID, MEDALS_TOTAL_MIX_ID,
+    REQUISITION_MIX_ID, SUPER_CREDITS_MIX_ID, activity_for_reward_mix, redeem_passes,
+    validate_run_inputs,
 )
 
 CAPTURE_TIMEOUT = 180.0
@@ -46,6 +48,24 @@ COLORS = {
     "border": "#d1d5db",
 }
 STEPS = ("1  抓取会话", "2  预演", "3  确认发送", "4  结果")
+REWARD_OPTIONS = (
+    (SUPER_CREDITS_MIX_ID, "超级货币 Super Credits · mixId 2254107389 · 活动 2140130854"),
+    (MEDALS_AVAILABLE_MIX_ID, "奖章余额 Medals · mixId 1276729503 · 活动 170839374"),
+    (REQUISITION_MIX_ID, "申购点 Requisition · mixId 3608481516 · 活动 1967761220"),
+    (MEDALS_TOTAL_MIX_ID, "奖章累计总数 · mixId 2398121714 · 同一活动 170839374（别名）"),
+)
+REWARD_LABELS: dict[int, str] = dict(REWARD_OPTIONS)
+DEFAULT_REWARD_LABEL = REWARD_LABELS[DEFAULT_REWARD_MIX_ID]
+
+
+def reward_mix_from_label(label: str) -> int:
+    """Resolve a GUI reward selection label to its mixId; reject unknown text."""
+    for mix_id, text in REWARD_OPTIONS:
+        if label == text:
+            return mix_id
+    raise ValueError("请选择一种奖励类型（mixId）。")
+
+
 CAPTURE_STAGE_TEXT = {
     "preparing": "检查系统状态与上次遗留的抓取记录…",
     "stale_cleanup": "先恢复上次遗留的 hosts / 临时证书…",
@@ -97,7 +117,9 @@ class BlueCoinApp:
         self.pass_interval_var = tk.StringVar(
             master=root, value=f"{DEFAULT_PASS_INTERVAL_SECONDS:g}"
         )
+        self.reward_choice_var = tk.StringVar(master=root, value=DEFAULT_REWARD_LABEL)
         self.send_passes_requested: int | None = None
+        self.send_reward_mix_id: int | None = None
         self.send_cancel_event: threading.Event | None = None
         self.events: list[CaptureEvent] = []
         self.diag_lines: list[str] = []
@@ -335,23 +357,25 @@ class BlueCoinApp:
             )
         elif phase == "sending":
             passes = self.send_passes_requested or 1
+            mix_id = self.send_reward_mix_id
+            reward_note = f"每轮仅发送所选 mixId {mix_id} 对应的一条请求" if mix_id is not None else "每轮仅发送所选奖励的一条请求"
             if passes > 1:
                 self._set_status(
-                    f"正在连续发送（最多 {passes} 轮 / {passes * len(KNOWN_ACTIVITIES)} 条）…",
-                    "同一会话复用；每轮成功后按设定冷却再继续。任何失败、空奖励或 HTTP 429 会立即停止；"
-                    "不重试、不并发。可点“停止后续轮次”。",
+                    f"正在连续发送：最多 {passes} 轮 / {passes} 条…",
+                    f"{reward_note}；同一会话复用，每轮成功后按设定冷却再继续。"
+                    "任何失败、空奖励或 HTTP 429 会立即停止；不重试、不并发。可点“停止后续轮次”。",
                     COLORS["accent"],
                 )
             else:
                 self._set_status(
-                    "正在发送一次（最多 3 条）…",
-                    "不重试、不循环、不并发。请等待结果，不要关闭窗口。",
+                    "正在发送一次（仅 1 条）…",
+                    f"{reward_note}；不重试、不循环、不并发。请等待结果，不要关闭窗口。",
                     COLORS["accent"],
                 )
         elif phase == "result":
             report = self.report or {}
             sent = report.get("requests_sent", 0)
-            total = report.get("activity_total", len(KNOWN_ACTIVITIES))
+            total = report.get("activity_total", report.get("passes_requested", 1) or 1)
             requested = report.get("passes_requested", 1) or 1
             completed = report.get("passes_completed", 1 if report.get("ok") else 0) or 0
             if report.get("cancelled"):
@@ -368,13 +392,13 @@ class BlueCoinApp:
                 )
             elif report.get("ok"):
                 self._set_status(
-                    "已完成：计划的所有轮次均被接受并返回奖励" if requested > 1 else "已完成：三条请求均被接受并返回奖励",
+                    "已完成：计划的所有轮次均被接受并返回奖励" if requested > 1 else "已完成：所选奖励的请求已被接受并返回奖励",
                     f"完成 {completed}/{requested} 轮，共 {sent}/{total} 条，未重试。逐项结果见下方。",
                     COLORS["success"],
                 )
             else:
                 self._set_status(
-                    "已停止：没有继续发送剩余活动",
+                    "已停止：没有继续发送剩余请求",
                     f"完成 {completed}/{requested} 轮，已发送 {sent}/{total} 条，未重试。原因与后续动作见下方。",
                     COLORS["warning"],
                 )
@@ -459,7 +483,7 @@ class BlueCoinApp:
                 row, "开始抓取会话", self._start_capture,
                 state=("disabled" if self.busy else "normal"),
             )
-        self._add("流程：抓取会话 → 预演（不联网）→ 明确确认 → 最多 3 条请求。", size=12, bold=True, pady=(2, 10))
+        self._add("流程：抓取会话 → 预演（不联网）→ 选一种奖励 → 明确确认 → 每轮仅发送所选 1 条。", size=12, bold=True, pady=(2, 10))
         card, inner = self._card()
         card.pack(fill="x", pady=(0, 8))
         self._add("开始前", size=10, bold=True, fg=COLORS["accent"], bg=COLORS["card"],
@@ -535,10 +559,25 @@ class BlueCoinApp:
                   size=10, bg=COLORS["card"], parent=inner, pady=(0, 4))
         self._add("签名材料：512 字节 · 已从本机游戏 exe 读取（内容不显示）", size=10,
                   bg=COLORS["card"], parent=inner, pady=(0, 0))
-        order = " → ".join(str(activity_id) for activity_id in KNOWN_ACTIVITIES)
-        self._add(f"发送顺序（每轮最多 3 条）：{order}", size=11, bold=True, pady=(0, 4))
+        self._add(
+            "每轮只发送一种奖励：从下方下拉框选择一个 mixId；每轮只发 1 条签名 POST，不会同时发送另外两种活动。",
+            size=11, bold=True, pady=(0, 4), wraplength=820,
+        )
         plan_card, plan_inner = self._card()
         plan_card.pack(fill="x", pady=(0, 8))
+        self._add("奖励类型（单选）", size=10, bold=True, fg=COLORS["accent"],
+                  bg=COLORS["card"], parent=plan_inner, pady=(0, 3))
+        self.reward_combo = ttk.Combobox(
+            plan_inner, textvariable=self.reward_choice_var,
+            values=[label for _mix_id, label in REWARD_OPTIONS], state="readonly",
+            font=(FONT, 10), width=69,
+        )
+        self.reward_combo.pack(fill="x", pady=(0, 3))
+        self._add(
+            "奖章的两个 mixId 来自同一活动：选“奖章余额”或“奖章累计总数”都只发送一次活动 170839374，"
+            "服务器会同时返回可用奖章与累计总数两项。",
+            size=9, fg=COLORS["muted"], bg=COLORS["card"], parent=plan_inner, pady=(0, 6), wraplength=820,
+        )
         self._add("同一会话连续发送（可选）", size=10, bold=True, fg=COLORS["accent"],
                   bg=COLORS["card"], parent=plan_inner, pady=(0, 3))
         plan_row = tk.Frame(plan_inner, bg=COLORS["card"])
@@ -558,15 +597,15 @@ class BlueCoinApp:
         )
         self.interval_spin.pack(side="left", padx=(6, 12))
         self._add(
-            f"默认 1 轮（与旧版单次发送相同）；多轮默认冷却 {DEFAULT_PASS_INTERVAL_SECONDS:g} 秒。"
-            "实测短时连续 9 条成功后，下一条会 HTTP 429。多轮复用本次会话（不重新抓取、token 仍只在内存），"
-            "每条请求重新生成随机字段并重新签名。",
+            f"默认 1 轮、只发送所选奖励 1 条；多轮默认冷却 {DEFAULT_PASS_INTERVAL_SECONDS:g} 秒。"
+            "每轮成功后等待冷却再继续；较低冷却更易触发 HTTP 429。多轮复用本次会话（不重新抓取、token 仍只在内存），"
+            "每轮请求都重新生成随机字段并重新签名。",
             size=9, fg=COLORS["muted"], bg=COLORS["card"], parent=plan_inner, pady=(0, 0), wraplength=820,
         )
         rules = (
-            "• 每轮按上述顺序发送；只有 HTTP 200、HashStatus: SignatureValid 且 rewards 非空才继续下一条\n"
+            "• 每轮只请求所选 mixId 对应的那一个活动（1 条）；只有 HTTP 200、HashStatus: SignatureValid 且 rewards 非空才算成功\n"
             "• 成功一轮后才等待轮间冷却；低于默认冷却会提示限流风险，首个失败、空奖励或 HTTP 429 立即停止全部后续轮次\n"
-            "• 不自动重试、不并发、不会发送 /Mission/end；轮内请求间隔约 0.75 秒\n"
+            "• 不自动重试、不并发、不会发送 /Mission/end；不再在一轮内连发三个活动\n"
             "• 奖励由服务器决定；复用会话不保证可重复领取。只显示 mixId × amount"
         )
         rules_card, rules_inner = self._card()
@@ -579,11 +618,17 @@ class BlueCoinApp:
 
     def _build_sending(self) -> None:
         passes = self.send_passes_requested or 1
+        mix_id = self.send_reward_mix_id
+        label = REWARD_LABELS.get(mix_id, "所选奖励") if mix_id is not None else "所选奖励"
         if passes > 1:
-            self._add(f"正在连续发送，最多 {passes} 轮（{passes * len(KNOWN_ACTIVITIES)} 条）…", size=13, bold=True, pady=(8, 6))
-            self._add("同一 token 复用；每轮内部和轮间按设定等待。遇到首个失败、空奖励或 HTTP 429 会立即停止。",
+            self._add(
+                f"正在连续发送，最多 {passes} 轮（{passes} 条；每轮只发 mixId {mix_id} 对应的一条）…",
+                size=13, bold=True, pady=(8, 6), wraplength=820,
+            )
+            self._add(f"本轮所选：{label}", size=10, fg=COLORS["accent"], wraplength=820)
+            self._add("同一 token 复用；每轮只发一条请求，成功后等待设定冷却再继续。遇到首个失败、空奖励或 HTTP 429 会立即停止。",
                       size=10, fg=COLORS["muted"], pady=(0, 4))
-            self._add("每条请求都会重新生成随机字段并重新签名；只保留响应中的 mixId 与 amount。",
+            self._add("每轮请求都会重新生成随机字段并重新签名；只保留响应中的 mixId 与 amount。",
                       size=10, fg=COLORS["muted"])
             row = self._button_row()
             stop = ttk.Button(
@@ -594,18 +639,18 @@ class BlueCoinApp:
             self._add("停止不会中断已开始的当前轮；当前一轮结束后不再开始下一轮，也不会重试。",
                       size=9, fg=COLORS["muted"], pady=(2, 0))
         else:
-            self._add("正在按顺序发送，当前步骤最多 3 条…", size=13, bold=True, pady=(8, 6))
-            self._add("每条请求都会重新生成随机字段并重新签名；只保留响应中的 mixId 与 amount。", size=10,
+            self._add("正在发送所选奖励，最多 1 条请求…", size=13, bold=True, pady=(8, 6), wraplength=820)
+            self._add(f"本次所选：{label}", size=10, fg=COLORS["accent"], wraplength=820)
+            self._add("不会同时发送另外两个活动。请求重新生成随机字段并重新签名；只保留响应中的 mixId 与 amount。", size=10,
                       fg=COLORS["muted"], pady=(0, 4))
-            self._add("单条超时约 20 秒，成功之间间隔约 0.75 秒。请勿关闭窗口或断开网络。", size=10,
-                      fg=COLORS["muted"])
+            self._add("单条超时约 20 秒。请勿关闭窗口或断开网络。", size=10, fg=COLORS["muted"])
 
     def _build_result(self) -> None:
         report = self.report or {}
         requested = int(report.get("passes_requested", 1) or 1)
         completed = int(report.get("passes_completed", 1 if report.get("ok") else 0) or 0)
         sent = report.get("requests_sent", 0)
-        total = report.get("activity_total", len(KNOWN_ACTIVITIES) * requested)
+        total = report.get("activity_total", requested)
         if report.get("cancelled"):
             heading = f"已停止：完成 {completed}/{requested} 轮 · 已发送 {sent} 条 · 未重试"
         elif report.get("ok"):
@@ -614,16 +659,6 @@ class BlueCoinApp:
             heading = f"已停止：完成 {completed}/{requested} 轮 · 已发送 {sent}/{total} 条 · 未重试"
         self._add(heading, size=13, bold=True, pady=(2, 8))
         rows = [item for item in (report.get("activities") or []) if isinstance(item, dict)]
-        if not report.get("ok") and not report.get("cancelled") and rows:
-            last = rows[-1]
-            pass_idx = int(last.get("pass_index", 1) or 1)
-            try:
-                last_index = KNOWN_ACTIVITIES.index(last.get("activity_id"))
-            except ValueError:
-                last_index = -1
-            if last_index >= 0:
-                for missing in KNOWN_ACTIVITIES[last_index + 1:]:
-                    rows.append({"_placeholder": True, "pass_index": pass_idx, "activity_id": missing})
         frame = tk.Frame(self.body, bg=COLORS["bg"])
         frame.pack(fill="x", pady=(0, 10))
         columns = ("pass", "n", "activity", "http", "hash", "verdict", "rewards")
@@ -983,12 +1018,13 @@ class BlueCoinApp:
         token = self.token
         exe_path = self.exe_path
         event_queue = self.q
+        selected_activities = (activity_for_reward_mix(self._selected_reward_mix_id()),)
 
         def work(op: int) -> tuple[bytes, object]:
             keyblock, actual_exe = gm.load_signing_material(exe_path)
             validate_run_inputs(
                 token=token, ua=LEGACY_UA, key_id=LEGACY_KEY_ID, keyblock=keyblock,
-                activities=KNOWN_ACTIVITIES, timeout=REQUEST_TIMEOUT,
+                activities=selected_activities, timeout=REQUEST_TIMEOUT,
                 delay=DEFAULT_DELAY_SECONDS,
             )
             return keyblock, actual_exe
@@ -1031,37 +1067,50 @@ class BlueCoinApp:
         token = self.token
         exe_path = self.exe_path
         event_queue = self.q
+        selected_activities = (activity_for_reward_mix(self._selected_reward_mix_id()),)
 
         def work(op: int) -> tuple[bytes, object]:
             keyblock, actual_exe = gm.load_signing_material(exe_path)
             validate_run_inputs(
                 token=token, ua=LEGACY_UA, key_id=LEGACY_KEY_ID, keyblock=keyblock,
-                activities=KNOWN_ACTIVITIES, timeout=REQUEST_TIMEOUT,
+                activities=selected_activities, timeout=REQUEST_TIMEOUT,
                 delay=DEFAULT_DELAY_SECONDS,
             )
             return keyblock, actual_exe
 
         self._launch("preview", work)
 
+    def _selected_reward_mix_id(self) -> int:
+        return reward_mix_from_label(self.reward_choice_var.get())
+
     def _confirm_and_send(self) -> None:
         if self.busy or self.token is None or self.keyblock is None:
             return
         try:
             passes, interval = gm.parse_send_plan(self.passes_var.get(), self.pass_interval_var.get())
+            mix_id = self._selected_reward_mix_id()
+            activity_id = activity_for_reward_mix(mix_id)
         except ValueError as exc:
             messagebox.showwarning("发送设置无效", str(exc), parent=self.root)
             return
-        max_requests = passes * len(KNOWN_ACTIVITIES)
+        label = REWARD_LABELS[mix_id]
+        medal_note = (
+            "（注意：奖章的两个 mixId 来自同一个活动；选其中任意一项都只发送一次活动 170839374，响应仍会同时包含可用奖章与累计总数两项。）\n\n"
+            if mix_id in (MEDALS_AVAILABLE_MIX_ID, MEDALS_TOTAL_MIX_ID) else ""
+        )
+        max_requests = passes
         if passes == 1:
             message = (
-                "将按顺序向三个 ActivityV2 活动各发送一条签名 POST，本次最多 3 条。\n\n"
+                "本次只发送所选的一种奖励，每轮仅 1 条签名 POST：\n"
+                f"{label}\n"
+                f"对应活动：{activity_id}；不会同时发送另外两个活动。\n\n" + medal_note +
                 "• 仅限你自己的测试账号；可能违反游戏服务条款并带来账号风险\n"
                 "• 遇到首个失败、空奖励或 HTTP 429 立即停止\n"
                 "• 不重试、不并发\n"
                 "• 奖励由服务器决定\n\n"
-                "确认现在发送这一次吗？"
+                "确认现在发送这一条吗？"
             )
-            title = "确认发送一次"
+            title = "确认发送一次（仅 1 条）"
         else:
             cooldown_seconds = max(0.0, (passes - 1) * interval)
             pace_warning = ""
@@ -1071,13 +1120,15 @@ class BlueCoinApp:
                     "更容易触发 HTTP 429（触发后会立即停止）\n"
                 )
             message = (
-                f"将复用同一会话连续发送 {passes} 轮，最多 {max_requests} 条签名 POST。\n\n"
-                "• 每轮按顺序请求三个活动；每条重新生成随机字段并重新签名\n"
+                f"将复用同一会话连续发送 {passes} 轮，每轮只发送所选的一种奖励：\n"
+                f"{label}\n"
+                f"对应活动：{activity_id}；每轮仅 1 条签名 POST，最多 {max_requests} 条，不会同时发送另外两个活动。\n\n" + medal_note +
+                f"• 每轮只请求活动 {activity_id}；每条重新生成随机字段并重新签名\n"
                 f"• 每轮成功后等待 {interval:g} 秒再开始下一轮；轮间冷却合计至少 {cooldown_seconds:g} 秒（不含请求耗时）\n"
                 "• 遇到首个失败、空奖励或 HTTP 429 立即停止全部后续轮次\n"
                 "• 不自动重试、不并发；只有开始下一轮前可以停止\n"
-                + pace_warning
-                + "• 仅限你自己的测试账号；可能违反游戏服务条款并带来账号风险\n"
+                + pace_warning +
+                "• 仅限你自己的测试账号；可能违反游戏服务条款并带来账号风险\n"
                 "• 奖励由服务器决定；不保证可以重复领取\n\n"
                 f"确认现在发送这 {passes} 轮（最多 {max_requests} 条）吗？"
             )
@@ -1095,6 +1146,8 @@ class BlueCoinApp:
             return
         try:
             passes, interval = gm.parse_send_plan(self.passes_var.get(), self.pass_interval_var.get())
+            mix_id = self._selected_reward_mix_id()
+            activity_id = activity_for_reward_mix(mix_id)
         except ValueError as exc:
             messagebox.showwarning("发送设置无效", str(exc), parent=self.root)
             return
@@ -1104,17 +1157,21 @@ class BlueCoinApp:
         self.send_error = None
         self.error_view = None
         self.send_passes_requested = passes
+        self.send_reward_mix_id = mix_id
         self.send_cancel_event = threading.Event()
         cancel_event = self.send_cancel_event
         self.phase = "sending"
-        self._add_diag(f"[ui] user confirmed {passes} pass(es), pass_interval={interval:g}s")
+        self._add_diag(
+            f"[ui] user confirmed {passes} pass(es), pass_interval={interval:g}s, "
+            f"reward_mix_id={mix_id}, activity_id={activity_id}"
+        )
         self._render()
 
         def work(op: int) -> dict:
             return redeem_passes(
                 token=token, keyblock=keyblock, timeout=REQUEST_TIMEOUT,
                 delay=DEFAULT_DELAY_SECONDS, passes=passes, pass_interval=interval,
-                cancel_event=cancel_event,
+                reward_mix_id=mix_id, cancel_event=cancel_event,
             )
 
         self._launch("send", work)
@@ -1145,8 +1202,8 @@ class BlueCoinApp:
         self._add_diag(
             f"[send] finished ok={report.get('ok')} passes={report.get('passes_completed')}/"
             f"{report.get('passes_requested')} sent={report.get('requests_sent')}/{report.get('activity_total')} "
-            f"rate_limited={report.get('rate_limited')} cancelled={report.get('cancelled')} "
-            f"stopped_reason={report.get('stopped_reason')}"
+            f"reward_mix_id={report.get('reward_mix_id')} rate_limited={report.get('rate_limited')} "
+            f"cancelled={report.get('cancelled')} stopped_reason={report.get('stopped_reason')}"
         )
         self.phase = "result"
         self._render()
@@ -1249,6 +1306,7 @@ class BlueCoinApp:
         self.preview_error = None
         self.send_cancel_event = None
         self.send_passes_requested = None
+        self.send_reward_mix_id = None
 
     def _reset_to_start(self) -> None:
         if self.busy:
@@ -1264,6 +1322,7 @@ class BlueCoinApp:
         self.armed_game_requested = False
         self.passes_var.set("1")
         self.pass_interval_var.set(f"{DEFAULT_PASS_INTERVAL_SECONDS:g}")
+        self.reward_choice_var.set(DEFAULT_REWARD_LABEL)
         self.info_message = None
         self._recheck_status()
         self.phase = "start"
