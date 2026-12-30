@@ -38,7 +38,7 @@
 
 - **构建/CI已完成**：从干净detached worktree commit`1f6a6ad60852c372e79fb7ab2d144830b90e1fec`运行`tools/build_portable.py`退出0；BUILD_INFO dirty=no、UTC2026-12-30T15:48:05.626432Z、Python3.13.9/PyInstaller6.16.0、unsigned、live_validated=no。构建内置182 tests OK；冻结smoke通过（默认/`burst`计划、合成UUID真实DPAPI保存→status→删除、非法输入、保护路径、helper、GUI初始化ready、ZIP解压）。功能提交CI run`52784355657` success。
 - **暂存资产**：portable `1a2460c3d27d4c387acb03568bbd44ff14c938b62572d17aceae8c20a4473ce4`（17,598,756 bytes，980 entries）；CLI-only `8f84af4b85fdf331172768388f118b8e0d7bf0a6af9db2cc0212153fb1845881`（15,256,618 bytes）；GUI-only `ba3e30fdd46fd25edc10d536ea1cc3a510a90d6b3b8e9155e6360e536f4861ab`（15,449,169 bytes）；各980 entries。资产暂存于仓库工作区外的私有发布目录；两分包分别解压smoke通过，SHA256SUMS 359 bytes digest`da3ca0d98ae8c35f7b52c105eae3ff360af1be07f92b7460cd981acdf493f4df`，三包sha256sum -c OK。暂存脚本首次写清单时的路径错误已修正（两包复制到暂存后哈希确认一致），不是包失败。
-- **发布/API核对**：实际`gh release create`与API资产校验结果随后追加到evidence §13.4；发布的是干净树commit`1f6a6ad`构建的包，后续文档提交只更新哈希/说明不改资产。历史alpha.2资产与记录不重写。
+- **已发布并核对（2026-12-30T16:00:04Z）**：GitHub pre-release `v0.5.0-alpha.1`（release id`504163046`，draft=false/prerelease=true），tag指向`be1866899404f1d5d75680e76e41219a7be9a24f`，URL https://github.com/deepseekv41flash/hd2-bluecoin-case/releases/tag/v0.5.0-alpha.1 。四资产state=uploaded、服务端digest/大小与本地暂存及发布说明一致：portable id972597693 digest`1a2460c3…73ce4`；CLI id972602385 digest`8f84af4b…45881`；GUI id972609192 digest`ba3e30fd…861ab`；SHA256SUMS id972597184 digest`da3ca0d9…f4df`。CI：功能提交run52784355657 success，release docs提交`be18668` run52784869260 success。发布工具首次内联上传超时草稿丢失，后以持久草稿+上传API逐个完成；仅运维故障，包smoke无失败。资产/包仍为clean tree`1f6a6ad`构建，后续文档提交不改资产。**新功能未做实机live，不得将冻结离线smoke称作线上有效token验证。**
 
 ## 0.4.0-alpha.2 最新交接（2026-12-30，优先阅读）
 

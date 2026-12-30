@@ -531,7 +531,14 @@
 - **CLI-only** `hd2-bluecoin-case-0.5.0-alpha.1-windows-x64-cli.zip`：980 entries、15,256,618 bytes、SHA-256 `8f84af4b85fdf331172768388f118b8e0d7bf0a6af9db2cc0212153fb1845881`。解压smoke通过：version0.5.0-alpha.1；默认及burst dry-run；合成UUID真实DPAPI vault save/status/delete；protected-out拒绝。
 - **清单** `SHA256SUMS.txt` 359 bytes、SHA-256 `da3ca0d98ae8c35f7b52c105eae3ff360af1be07f92b7460cd981acdf493f4df`；三包本地暂存`sha256sum -c`全部OK。ZIP检查每包980个唯一entry、正确顶层目录，不含token/key/保险库文件或PENDING占位文本。
 
-#### 13.4.3 CI与发布（写入时状态）
+#### 13.4.3 CI与发布（已核对）
 
-- 功能/构建提交`1f6a6ad`推送到main后，GitHub Actions `checks` run `52784355657`为success：windows job完成Unit tests、Compile all、Hygiene guard、Whitespace check（run URL https://github.com/deepseekv41flash/hd2-bluecoin-case/actions/runs/52784355657）。
-- 预发布发布与API逐资产核对在实际发布后追加。**冻结smoke只验证离线路径；未执行真实抓取、线上探活或新发送策略的live。**
+- 功能/构建提交`1f6a6ad`推送到main后，GitHub Actions `checks` run `52784355657`为success：windows job完成Unit tests、Compile all、Hygiene guard、Whitespace check（run URL https://github.com/deepseekv41flash/hd2-bluecoin-case/actions/runs/52784355657）。发布说明/哈希/证据提交`be1866899404f1d5d75680e76e41219a7be9a24f`的checks run `52784869260`为success（https://github.com/deepseekv41flash/hd2-bluecoin-case/actions/runs/52784869260）。
+- **已发布GitHub pre-release**：`v0.5.0-alpha.1`，Release id `504163046`，`isDraft=false`、`isPrerelease=true`、`publishedAt=2026-12-30T16:00:04Z`，URL https://github.com/deepseekv41flash/hd2-bluecoin-case/releases/tag/v0.5.0-alpha.1 。远端tag（ls-remote）指向`be1866899404f1d5d75680e76e41219a7be9a24f`；该commit的源码产品与干净构建commit `1f6a6ad`逐字节相同，差异仅文档中的构建哈希/验证记录。
+- **Release API服务端资产核对（四资产均state=uploaded，digest/size与仓外本地文件及发布说明逐一一致）**：
+  - `hd2-bluecoin-case-0.5.0-alpha.1-windows-x64-portable.zip`：id972597693，17,598,756 bytes，digest `sha256:1a2460c3d27d4c387acb03568bbd44ff14c938b62572d17aceae8c20a4473ce4`。
+  - `hd2-bluecoin-case-0.5.0-alpha.1-windows-x64-cli.zip`：id972602385，15,256,618 bytes，digest `sha256:8f84af4b85fdf331172768388f118b8e0d7bf0a6af9db2cc0212153fb1845881`。
+  - `hd2-bluecoin-case-0.5.0-alpha.1-windows-x64-gui.zip`：id972609192，15,449,169 bytes，digest `sha256:ba3e30fdd46fd25edc10d536ea1cc3a510a90d6b3b8e9155e6360e536f4861ab`。
+  - `SHA256SUMS.txt`：id972597184，359 bytes，digest `sha256:da3ca0d98ae8c35f7b52c105eae3ff360af1be07f92b7460cd981acdf493f4df`。
+- **发布工具故障（仅运维侧）**：首次`gh release create`带四资产在一次工具调用内超时，所得草稿随后不可用；改为单独创建持久草稿（release id504163046）并用GitHub上传API逐个上传，服务端校验四资产后发布。上传`portable`约53s、`cli`约85s、`gui`约70s，最终均uploaded且digest匹配。未改动/重建任何已校验归档；产品/打包smoke均未失败。
+- **验证边界**：所有冻结smoke只验证离线路径与合成UUID，未执行真实抓取或线上探活/新发送策略的live；`live_validated: no`保留。历史alpha.2及其更早资产未修改。
