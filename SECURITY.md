@@ -45,7 +45,8 @@
 
 ## 便携包、签名与更新
 
-- **当前预发布版 [v0.4.0-alpha.1](https://github.com/deepseekv41flash/hd2-bluecoin-case/releases/tag/v0.4.0-alpha.1)**：单轮单选奖励 mixId 的功能候选 alpha，已通过 133 项离线测试、干净树冻结构建与离线冒烟，**尚未对新的单奖励机制做真实发送 live**。GitHub Release 提供合并便携包以及独立的 CLI-only、GUI-only ZIP 和 `SHA256SUMS.txt`；发布说明与完整校验值见 [`docs/releases/v0.4.0-alpha.1.md`](docs/releases/v0.4.0-alpha.1.md)。这些 PyInstaller onedir 包**未签名**，没有自动更新或更新提示；只从本仓库 Releases 或你信任的构建获取，并核对 `SHA256SUMS.txt` / `Get-FileHash`。未签名 exe 修改 hosts 与根存储时更可能被 SmartScreen 或安全软件拦截，不要为此关闭实时防护。
+- **当前预发布版 [v0.4.0-alpha.2](https://github.com/deepseekv41flash/hd2-bluecoin-case/releases/tag/v0.4.0-alpha.2)**：在 alpha.1 单轮单选奖励 mixId 基础上，GUI 抓到 token 后显示并保持“token已获取，现在可以关闭游戏，但是重新登录需要重新获取token”。已通过 135 项离线测试、干净树冻结构建与离线冒烟，**尚未对真实抓包提示/单奖励机制做新 live**。GitHub Release 提供合并便携包以及独立的 CLI-only、GUI-only ZIP 和 `SHA256SUMS.txt`；发布说明与完整校验值见 [`docs/releases/v0.4.0-alpha.2.md`](docs/releases/v0.4.0-alpha.2.md)。这些 PyInstaller onedir 包**未签名**，没有自动更新或更新提示；只从本仓库 Releases 或你信任的构建获取，并核对 `SHA256SUMS.txt` / `Get-FileHash`。未签名 exe 修改 hosts 与根存储时更可能被 SmartScreen 或安全软件拦截，不要为此关闭实时防护。
+- **token 不能靠关闭游戏吊销（安全边界）**：早期研究在测试号实测，强杀、正常关窗或游戏内菜单退出后旧 token 仍有效；建立新登录会话后旧 token 返回 401（同机换账号也会顶掉旧 token，IP/设备因素未分离）。因此关闭游戏只是结束连接与本地任务，不是服务端注销；内存会话在“完成”/关窗时清除，CLI 私有 token 文件用后须自行删除。若怀疑泄露，应重新登录建立新会话使旧 token 失效；发送前不要重新登录，否则需重新抓取。该结论来自 2026-12-13 历史实测，服务器策略可能变化。
 - **历史预发布版 [v0.3.0-rc.2](https://github.com/deepseekv41flash/hd2-bluecoin-case/releases/tag/v0.3.0-rc.2)** 保留可下载：它是防火墙修复的 rc 构建，合并包与当时 live 验证 ZIP 相同；其旧版每轮三活动/60条实测属于历史行为，不是 alpha 单奖励机制的实测。rc.2 的说明见 [`docs/releases/v0.3.0-rc.2.md`](docs/releases/v0.3.0-rc.2.md)。
 - 便携包内的第三方组件与许可原文见 `THIRD_PARTY_NOTICES.txt` 与 `licenses/`；`BUILD_INFO.txt` 记录版本、提交与构建环境。不要打包游戏 exe、真实 512 字节块、token、私有报告或 denylist；对应源码须按 GPLv3 随分发提供。
 - 便携版 CLI 的 `capture --out` 同样拒绝写入解压后的安装目录与 `_internal` 资源目录；只允许写到用户选定的安装树之外的位置。

@@ -4,10 +4,10 @@
 
 0.2.0 起，产品有两种形态：
 
-- **Windows x64 便携包（onedir ZIP，无需安装 Python/Git）**：图形界面 `HD2 BlueCoin Case.exe` + 命令行 `hd2-bluecoin.exe` 共用 `_internal/`。当前预发布版为 **[v0.4.0-alpha.1](https://github.com/deepseekv41flash/hd2-bluecoin-case/releases/tag/v0.4.0-alpha.1)**（功能候选 alpha，尚未真实发送 live）；附带合并便携包，以及可单独下载的 CLI-only / GUI-only 压缩包与 `SHA256SUMS.txt`。此前已发布 **[v0.3.0-rc.2](https://github.com/deepseekv41flash/hd2-bluecoin-case/releases/tag/v0.3.0-rc.2)**（保留可下载）。由 [`tools/build_portable.py`](tools/build_portable.py) 构建；**未做 Authenticode 签名**。
+- **Windows x64 便携包（onedir ZIP，无需安装 Python/Git）**：图形界面 `HD2 BlueCoin Case.exe` + 命令行 `hd2-bluecoin.exe` 共用 `_internal/`。当前预发布版为 **[v0.4.0-alpha.2](https://github.com/deepseekv41flash/hd2-bluecoin-case/releases/tag/v0.4.0-alpha.2)**（单奖励发送 + 抓到 token 后关闭游戏提示；功能候选 alpha，尚未真实发送 live）；附带合并便携包，以及可单独下载的 CLI-only / GUI-only 压缩包与 `SHA256SUMS.txt`。此前的 **[v0.4.0-alpha.1](https://github.com/deepseekv41flash/hd2-bluecoin-case/releases/tag/v0.4.0-alpha.1)** 与 **[v0.3.0-rc.2](https://github.com/deepseekv41flash/hd2-bluecoin-case/releases/tag/v0.3.0-rc.2)** 保留可下载。由 [`tools/build_portable.py`](tools/build_portable.py) 构建；**未做 Authenticode 签名**。
 - **源码 / pip 安装**：`python -m hd2bluecoin ...` 保留给自动化、高级用户与测试；也可 `python -m hd2bluecoin.gui` 或安装后的 `hd2-bluecoin-gui`。
 
-> **当前版本状态（0.4.0-alpha.1，2026-12-30）**：发送机制改为**每轮只请求一种所选奖励 mixId**，对应该奖励的一个活动、每轮仅 **1 条**签名 POST，不再自动把三个活动各发一次。CLI 用 `--mix-id <MIX_ID>`（别名 `--reward-mix-id`）选择，GUI 预演页用单选下拉框选择；默认均为 **2254107389（超级货币）**。可选：`2254107389` 超级货币 → 活动 `2140130854`；`1276729503` 奖章可用余额 → `170839374`；`2398121714` 奖章累计总数 → 同一活动 `170839374`（别名，响应仍同时含两项奖章）；`3608481516` 申购点 → `1967761220`。多轮 `--passes 1..20` 仍是每轮一条所选活动、成功后等待默认 25 秒冷却，任何失败/空奖励/HTTP 429 立即停止。报告新增顶层 `reward_mix_id`。
+> **当前版本状态（0.4.0-alpha.2，2026-12-30）**：继承 alpha.1 的**每轮只请求一种所选奖励 mixId** 发送机制，并新增抓取提示：GUI 收到 `captured` 事件（抓到 token）后，立即在状态卡显示并保持提示 **“token已获取，现在可以关闭游戏，但是重新登录需要重新获取token”**，贯穿恢复阶段、预演、发送与结果，直到会话清除或抓取失败。研究实测关闭游戏不吊销 token，新的登录会话才会使旧 token 失效；所以可以在抓到后正常退出游戏，但发送完成前不要重新登录，重新登录后需重新抓取。发送机制无其他变化：，对应该奖励的一个活动、每轮仅 **1 条**签名 POST，不再自动把三个活动各发一次。CLI 用 `--mix-id <MIX_ID>`（别名 `--reward-mix-id`）选择，GUI 预演页用单选下拉框选择；默认均为 **2254107389（超级货币）**。可选：`2254107389` 超级货币 → 活动 `2140130854`；`1276729503` 奖章可用余额 → `170839374`；`2398121714` 奖章累计总数 → 同一活动 `170839374`（别名，响应仍同时含两项奖章）；`3608481516` 申购点 → `1967761220`。多轮 `--passes 1..20` 仍是每轮一条所选活动、成功后等待默认 25 秒冷却，任何失败/空奖励/HTTP 429 立即停止。报告新增顶层 `reward_mix_id`。
 >
 > **历史版本状态（0.3.0-rc.2，2026-12-30）**：在 `0.3.0-rc.1` 基础上修复抓包时反复出现的 Windows Defender 防火墙询问。冻结 exe 的提权助手现在会在中继绑定非回环地址**之前**，为当前 exe 添加一条窄入站规则（仅此程序、TCP 443），随后才临时修改 hosts 与 CA 信任；因此不再由 Windows 另弹防火墙询问，也不依赖或破坏参考抓包工具的规则。该规则在正常收尾后保留（原因与移除命令见下文“Windows 防火墙规则”）；源码模式不添加规则。`0.3.0-rc.1` 已完成的 180 秒排空、重复发包和限流观测保持不变。rc.2 的冻结构建与实机记录见 [docs/evidence.md](docs/evidence.md) §8；已发布预发布版 [v0.3.0-rc.2](https://github.com/deepseekv41flash/hd2-bluecoin-case/releases/tag/v0.3.0-rc.2)。
 >
@@ -41,7 +41,7 @@
 - 不包含游戏内存读写、进程注入、修改游戏文件、反作弊绕过或驱动；抓包是网络层 TLS 中继，token 不是从进程内存取的。
 - 不发送 `/api/Operation/Mission/end` 假结算，不构造任意奖励字段；奖励由服务器按活动配置决定。
 - 没有无限循环、自动重试、并发或任意活动 ID 参数。重复发送必须显式配置（CLI `--passes` / `--pass-interval` 或 GUI 设置，可停止后续轮次），最多 20 轮（每轮 1 条，计划内最多 20 条）；默认 1 轮、25 秒轮间冷却；不会持久化 token。
-- 0.4.0-alpha.1 没有自动更新、版本检查或代码签名；`capture` 是 Windows 专用（UAC、Schannel、Windows 证书存储、hosts），冻结包目标为 Windows 10/11 x64。
+- 0.4.0-alpha.2 没有自动更新、版本检查或代码签名；`capture` 是 Windows 专用（UAC、Schannel、Windows 证书存储、hosts），冻结包目标为 Windows 10/11 x64。
 
 > **继续开发与维护**：模块地图、抓包清理不变量、实测边界、便携构建、验证结果与剩余路线见 [docs/HANDOFF.md](docs/HANDOFF.md)。
 
@@ -49,24 +49,18 @@
 
 ### 方式一：Windows 便携包（无需 Python/Git）
 
-当前预发布版是 **[v0.4.0-alpha.1](https://github.com/deepseekv41flash/hd2-bluecoin-case/releases/tag/v0.4.0-alpha.1)**：**单轮单选奖励 mixId** 的功能候选 alpha，已完成离线验证与冻结离线冒烟，**尚未做真实发送 live**。在 Release 的 Assets 中按需要下载：
+当前预发布版是 **[v0.4.0-alpha.2](https://github.com/deepseekv41flash/hd2-bluecoin-case/releases/tag/v0.4.0-alpha.2)**：在**单轮单选奖励 mixId** 基础上新增抓到 token 后的关闭游戏提示；功能候选 alpha，已完成离线验证与冻结离线冒烟，**尚未做真实发送 live**。在 Release 的 Assets 中按需要下载：
 
-- `hd2-bluecoin-case-0.4.0-alpha.1-windows-x64-portable.zip`：**合并便携包（推荐）**，同时有 CLI 与 GUI；由干净源码树构建。
-- `hd2-bluecoin-case-0.4.0-alpha.1-windows-x64-cli.zip`：**CLI-only 版**，解压后只有 `hd2-bluecoin.exe`（以及共享 `_internal/`、许可/文档和 `EDITION.txt`），适合命令行/自动化。
-- `hd2-bluecoin-case-0.4.0-alpha.1-windows-x64-gui.zip`：**GUI-only 版**，解压后只有 `HD2 BlueCoin Case.exe`（以及共享 `_internal/`、许可/文档和 `EDITION.txt`），适合只用图形界面的用户。
+- `hd2-bluecoin-case-0.4.0-alpha.2-windows-x64-portable.zip`：**合并便携包（推荐）**，同时有 CLI 与 GUI；由干净源码树构建。
+- `hd2-bluecoin-case-0.4.0-alpha.2-windows-x64-cli.zip`：**CLI-only 版**，解压后只有 `hd2-bluecoin.exe`（以及共享 `_internal/`、许可/文档和 `EDITION.txt`），适合命令行/自动化。
+- `hd2-bluecoin-case-0.4.0-alpha.2-windows-x64-gui.zip`：**GUI-only 版**，解压后只有 `HD2 BlueCoin Case.exe`（以及共享 `_internal/`、许可/文档和 `EDITION.txt`），适合只用图形界面的用户。
 - `SHA256SUMS.txt`：三个 ZIP 的 SHA-256 清单；下载后请逐包核对。
 
 CLI-only 与 GUI-only 是由同一份 clean-tree 便携构建目录派生的分包：仅省去另一个 exe，并分别通过离线冒烟（CLI 版本/单选预演/受保护输出；GUI 的 Tk 初始化、版本和 helper 外部 state 拒绝）。这是 alpha 预发布；需要旧版三活动发送或已有 rc.2 验证记录时可在 Releases 中继续下载 [v0.3.0-rc.2](https://github.com/deepseekv41flash/hd2-bluecoin-case/releases/tag/v0.3.0-rc.2)（其 SHA-256 与历史实测见 [rc.2 发布说明](docs/releases/v0.3.0-rc.2.md)）。
 
-SHA-256：
+SHA-256：以 Release 的 `SHA256SUMS.txt` 为准。
 
-```text
-767d9d65e1b0e23371cfd30ed49adcb066cc1c8f12a1ebad45d6cfb7398c0f06  hd2-bluecoin-case-0.4.0-alpha.1-windows-x64-gui.zip
-23d49ec49c151c396aaae71976ab61722c3859ab4f806c31c8876d2d00da8c85  hd2-bluecoin-case-0.4.0-alpha.1-windows-x64-cli.zip
-b44ed7d1b80a9a885fe5ff5879a1bb4c48b6ce16935316bef424eb7f48893e10  hd2-bluecoin-case-0.4.0-alpha.1-windows-x64-portable.zip
-```
-
-下载后先核对：`Get-FileHash .\<下载的ZIP名> -Algorithm SHA256`。**构建未签名**，SmartScreen 或安全软件可能提示未知发布者；请只从本仓库 GitHub Releases 或你信任的本地构建获取，并核对 SHA-256。解压后目录内 `PORTABLE_README.txt` 有快速说明，`THIRD_PARTY_NOTICES.txt` 与 `licenses/` 是第三方组件声明。alpha 发布说明见 [docs/releases/v0.4.0-alpha.1.md](docs/releases/v0.4.0-alpha.1.md)。
+下载后先核对：`Get-FileHash .\<下载的ZIP名> -Algorithm SHA256`。**构建未签名**，SmartScreen 或安全软件可能提示未知发布者；请只从本仓库 GitHub Releases 或你信任的本地构建获取，并核对 SHA-256。解压后目录内 `PORTABLE_README.txt` 有快速说明，`THIRD_PARTY_NOTICES.txt` 与 `licenses/` 是第三方组件声明。alpha 发布说明见 [docs/releases/v0.4.0-alpha.2.md](docs/releases/v0.4.0-alpha.2.md)。
 
 #### 自行本地构建（开发者）
 
@@ -77,10 +71,10 @@ python -m pip install ".[build]"
 python tools/build_portable.py
 ```
 
-构建脚本依次做：版本一致性检查 → 133 项 unittest → 生成图标 → PyInstaller onedir（CLI + 窗口 GUI）→ 复制 LICENSE/说明/第三方声明 → 冻结离线冒烟 → ZIP → SHA-256 → 解压后再冒烟。产物：
+构建脚本依次做：版本一致性检查 → 135 项 unittest → 生成图标 → PyInstaller onedir（CLI + 窗口 GUI）→ 复制 LICENSE/说明/第三方声明 → 冻结离线冒烟 → ZIP → SHA-256 → 解压后再冒烟。产物：
 
 - `dist\HD2 BlueCoin Case\`：便携目录；
-- `dist\hd2-bluecoin-case-0.4.0-alpha.1-windows-x64-portable.zip`；
+- `dist\hd2-bluecoin-case-0.4.0-alpha.2-windows-x64-portable.zip`；
 - `dist\SHA256SUMS.txt`。
 
 
@@ -90,7 +84,7 @@ python tools/build_portable.py
 2. 双击 `HD2 BlueCoin Case.exe`。启动状态卡会只读检查：是否留有上次抓取 state、hosts 是否有冲突映射、根存储是否有本工具临时 CA。有遗留会先引导点“清理残留”。
 3. 点击**开始抓取会话**，UAC 弹窗选择“是”。这同一次授权会为便携版当前 exe 添加最小防火墙放行规则（仅入站 TCP 443，结束后保留），并临时修改 hosts 与受信任根存储；界面持续显示阶段，并有“取消抓取并恢复网络”。正常情况下不会再弹出 Windows 防火墙询问。
 4. 界面显示**已就绪**后，按提示：若游戏在运行先完全退出 → 点“打开游戏（Steam）”（或自己从 Steam 重启）→ 登录你自己的测试账号并进入大厅/游戏等待。`打开游戏（Steam）` 与 CLI 的 `--launch-game` 使用同一 Steam URI；该分支已在 2026-12-30 的冻结 CLI/GUI 实机验证中通过（GUI 部分由自测控制器调用同一按钮处理函数，不是手工鼠标点击）。
-5. 成功后状态显示 hosts 已还原、临时 CA 已移除、本地中继已排空/停止（现有连接在 **180 秒**宽限内继续转发，到期由 TLS `close_notify` 收尾；这一步会让抓包最多等待约 3 分钟以覆盖游戏启动/登录）；随后自动读取本机游戏 exe 生成预演。读取失败时可手动选择 `bin\helldivers2.exe`；版本布局不匹配时会明确提示尚未适配，不会发送请求。
+5. 抓到 token 的瞬间，状态卡立即显示并在本次会话期间保持提示：**“token已获取，现在可以关闭游戏，但是重新登录需要重新获取token”**。此时若不再继续游玩，可以正常退出游戏：退出会关闭游戏连接，排空通常随之提前完成；重新登录会生成新会话并使旧 token 失效，发送完成前不要重新登录。若继续留在游戏中，则恢复阶段仍会等待现有连接关闭或 **180 秒**宽限到期（到期由 TLS `close_notify` 收尾，最多约 3 分钟）。恢复完成后状态显示 hosts 已还原、临时 CA 已移除、本地中继已排空/停止，随后自动读取本机游戏 exe 生成预演。读取失败时可手动选择 `bin\helldivers2.exe`；版本布局不匹配时会明确提示尚未适配，不会发送请求。
 6. 预演页显示打码会话（长度 36 + sha8）、发送规则，以及“奖励类型（单选）”下拉框：默认“超级货币 Super Credits · mixId 2254107389 · 活动 2140130854”，也可选奖章可用余额（`1276729503`）、申购点（`3608481516`）或奖章累计总数别名（`2398121714`，与奖章余额是同一活动）。每轮只发所选奖励的一条 POST，不会同时发另外两种。再设置轮数 1–20、轮间冷却 0–300 秒（默认 1 轮 / 25 秒）。点击**确认发送（按上方轮数）**后还会弹出一个**默认“否”**的确认框；确认框写明所选 mixId/活动、每轮 1 条、总请求数与冷却合计；确认前不联网。
 7. 结果页逐项显示轮次、HTTP、HashStatus、accepted、rewarded、`mixId × amount` 与首败/空奖励/HTTP 429 即停的原因；多轮发送中可点“停止后续轮次”，不会自动重试或补发。停止后当前一轮完成即止。“完成”会清除内存里的会话与签名材料。
 8. **“清理残留”始终在底部**：清理会验证并还原 hosts、移除临时 CA、停止本地服务；清理未完成前窗口会阻止直接退出（关窗会先尝试取消并清理）。
@@ -249,6 +243,6 @@ python -m hd2bluecoin redeem --token-file $token --mix-id 3608481516 --passes 3 
 - **只有测试号**：无论选择哪种奖励（单个活动或显式多轮），奖励请求都可能被风控/封禁/回收；作者不承担账号或数据后果。
 - **不提交真实材料**：真实 token、生产 keyblock、原始抓包/账号 ID、私有日志都不在本仓。提交前可运行 [`tools/check_hygiene.py`](tools/check_hygiene.py)，它支持 `--secrets` 读取仓外 denylist，但只是启发式护栏。误提交处置见 [SECURITY.md](SECURITY.md)。
 - **便携包与第三方组件**：便携包包含 Python 运行时、Tcl/Tk、cryptography/cffi/bcrypt 等编译组件与 PyInstaller 启动器；对应许可原文在包内 `THIRD_PARTY_NOTICES.txt` 与 `licenses/`。GPLv3 下对外分发衍生二进制时须同时履行对应源码提供等义务；不要打包游戏 exe、真实 keyblock 或他人闭源工具。
-- **未签名/预发布**：当前 GitHub 预发布版为 v0.4.0-alpha.1（单奖励功能候选，尚未真实发送 live）；v0.3.0-rc.2 保留可下载。均未做代码签名、也没有更新提示或自动更新；只从本仓库 GitHub Releases 或可信本地构建获取并用 SHA-256 核对，是当前唯一的分发校验手段。
+- **未签名/预发布**：当前 GitHub 预发布版为 v0.4.0-alpha.2（单奖励发送 + 抓到 token 后可关闭游戏提示；功能候选，尚未真实发送 live）；v0.4.0-alpha.1 与 v0.3.0-rc.2 保留可下载。均未做代码签名、也没有更新提示或自动更新；只从本仓库 GitHub Releases 或可信本地构建获取并用 SHA-256 核对，是当前唯一的分发校验手段。
 
 本仓是 **GPL-3.0-only**（见 [LICENSE](LICENSE)）。它把作者 MIT 研究仓 [`hd2-signature-lab`](https://github.com/deepseekv41flash/hd2-signature-lab) 中的签名/取块思路改写为独立产品实现，并在本仓以 GPLv3 发布；上游研究仓保持 MIT 和其研究边界不变。GPL 允许收费，也要求分发衍生软件时履行源码提供等义务，不是反商业限制或技术防护。离线测试、冻结冒烟与历史实机结果见 [docs/evidence.md](docs/evidence.md)。

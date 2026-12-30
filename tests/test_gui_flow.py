@@ -191,6 +191,11 @@ class GuiFlowTests(unittest.TestCase):
         self.assertEqual(app.keyblock, BLOCK)
         self.assertEqual(app.system_status.level, "ready")
         self.assertIn("预演已就绪", app.status_title.cget("text"))
+        close_hint = "token已获取，现在可以关闭游戏，但是重新登录需要重新获取token"
+        self.assertEqual(gui.TOKEN_CAPTURED_CLOSE_HINT, close_hint)
+        self.assertTrue(app.token_close_hint_visible)
+        self.assertEqual(app.token_close_hint.winfo_manager(), "pack")
+        self.assertEqual(app.token_close_hint.cget("text"), close_hint)
         self.assertEqual(len(self.backend.capture_calls), 1)
         cap = self.backend.capture_calls[0]
         self.assertEqual(cap["timeout"], 180.0)
@@ -217,6 +222,8 @@ class GuiFlowTests(unittest.TestCase):
         self.assertEqual(app.report["requests_sent"], 1)
         self.assertEqual(app.reward_choice_var.get(), gui.DEFAULT_REWARD_LABEL)
         self.assertIn("已完成", app.status_title.cget("text"))
+        self.assertTrue(app.token_close_hint_visible)
+        self.assertEqual(app.token_close_hint.winfo_manager(), "pack")
 
         snapshot = app._diagnostics_snapshot()
         text = json.dumps(snapshot, ensure_ascii=False)
@@ -234,6 +241,39 @@ class GuiFlowTests(unittest.TestCase):
         self.assertIsNone(app.keyblock)
         self.assertIsNone(app.report)
         self.assertEqual(app.reward_choice_var.get(), gui.DEFAULT_REWARD_LABEL)
+        self.assertFalse(app.token_close_hint_visible)
+        self.assertEqual(app.token_close_hint.winfo_manager(), "")
+
+    def test_token_close_hint_appears_at_capture_and_survives_recovery_phase(self) -> None:
+        app = self.app
+        self.assertFalse(app.token_close_hint_visible)
+        self.assertEqual(app.token_close_hint.winfo_manager(), "")
+        app.phase = "capturing"
+        app._on_capture_event(CaptureEvent("captured", "captured synthetic"))
+        expected = "token已获取，现在可以关闭游戏，但是重新登录需要重新获取token"
+        self.assertTrue(app.token_close_hint_visible)
+        self.assertEqual(app.token_close_hint.winfo_manager(), "pack")
+        self.assertEqual(app.token_close_hint.cget("text"), expected)
+        self.assertEqual(app.phase, "capturing")
+        app._on_capture_event(CaptureEvent("cleanup", "cleanup synthetic"))
+        self.assertTrue(app.token_close_hint_visible)
+        self.assertEqual(app.token_close_hint.winfo_manager(), "pack")
+        self.assertEqual(app.token_close_hint.cget("text"), expected)
+        self.assertIn("正在恢复系统", app.status_title.cget("text"))
+        self.assertEqual(app.token_close_hint.cget("text"), expected)
+
+    def test_token_close_hint_hidden_if_capture_fails_after_token_event(self) -> None:
+        app = self.app
+        app.phase = "capturing"
+        app._on_capture_event(CaptureEvent("captured", "captured synthetic"))
+        self.assertEqual(app.token_close_hint.winfo_manager(), "pack")
+        app._handle_capture_error(CaptureError(
+            "cleanup failed after token was observed", code="hosts_cleanup_failed",
+            phase="cleanup", hosts_clean=False, cert_removed=False, cleanup_complete=False,
+        ))
+        self.assertIsNone(app.token)
+        self.assertFalse(app.token_close_hint_visible)
+        self.assertEqual(app.token_close_hint.winfo_manager(), "")
 
     def test_cancel_while_armed_returns_to_start_with_system_restored(self) -> None:
         self.backend.block_until_cancel = True

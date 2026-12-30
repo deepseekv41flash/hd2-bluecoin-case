@@ -56,6 +56,7 @@ REWARD_OPTIONS = (
 )
 REWARD_LABELS: dict[int, str] = dict(REWARD_OPTIONS)
 DEFAULT_REWARD_LABEL = REWARD_LABELS[DEFAULT_REWARD_MIX_ID]
+TOKEN_CAPTURED_CLOSE_HINT = "token已获取，现在可以关闭游戏，但是重新登录需要重新获取token"
 
 
 def reward_mix_from_label(label: str) -> int:
@@ -103,6 +104,7 @@ class BlueCoinApp:
         self.error_view: tuple[str, str] | None = None
         self.capture_stage_text = CAPTURE_STAGE_TEXT["preparing"]
         self.capture_stage_phase = "preparing"
+        self.token_close_hint_visible = False
         self.capture_outcome: dict | None = None
         self.capture_error: CaptureError | None = None
         self.cleanup_error: CaptureError | None = None
@@ -240,6 +242,10 @@ class BlueCoinApp:
             anchor="w", justify="left", wraplength=840,
         )
         self.status_detail.pack(fill="x", anchor="w", pady=(5, 0))
+        self.token_close_hint = tk.Label(
+            inner, text="", font=(FONT, 11, "bold"), fg=COLORS["success"],
+            bg=COLORS["card"], anchor="w", justify="left", wraplength=840,
+        )
         self.body = tk.Frame(outer, bg=COLORS["bg"])
         self.body.grid(row=3, column=0, sticky="nsew", pady=(14, 8))
         self.progress = ttk.Progressbar(outer, mode="indeterminate")
@@ -325,6 +331,18 @@ class BlueCoinApp:
     def _set_status(self, title: str, detail: str, color: str) -> None:
         self.status_title.configure(text=title, fg=color)
         self.status_detail.configure(text=detail)
+
+    def _set_token_close_hint(self, visible: bool) -> None:
+        """Keep the close-game / re-login warning visible until the token is cleared."""
+        self.token_close_hint_visible = bool(visible)
+        if visible:
+            self.token_close_hint.configure(text=TOKEN_CAPTURED_CLOSE_HINT)
+            if not self.token_close_hint.winfo_manager():
+                self.token_close_hint.pack(fill="x", anchor="w", pady=(8, 0))
+        else:
+            self.token_close_hint.configure(text="")
+            if self.token_close_hint.winfo_manager():
+                self.token_close_hint.pack_forget()
 
     def _render_status(self) -> None:
         phase = self.phase
@@ -931,6 +949,7 @@ class BlueCoinApp:
         elif event.phase == "captured":
             self._add_diag("[capture] captured a token (value withheld)")
             self.capture_stage_phase = "captured"
+            self._set_token_close_hint(True)
             if self.phase in ("capturing", "armed"):
                 self._set_status(
                     "已取得会话，正在恢复系统…",
@@ -953,6 +972,7 @@ class BlueCoinApp:
 
     def _handle_capture_error(self, exc: BaseException) -> None:
         self.cancel_event = None
+        self._set_token_close_hint(False)
         self.countdown_deadline = None
         if not isinstance(exc, CaptureError):
             exc = CaptureError(f"{type(exc).__name__}: {exc}", code="capture_failed", phase="unknown")
@@ -1297,6 +1317,7 @@ class BlueCoinApp:
         self._render()
 
     def _clear_secrets(self) -> None:
+        self._set_token_close_hint(False)
         self.token = None
         self.token_sha8 = None
         self.keyblock = None
