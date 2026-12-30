@@ -15,8 +15,10 @@
 
 ### Validation
 
-- 离线：**135 项** unittest 通过（较 alpha.1 的 133 新增 2 项）：验证 `captured` 事件即显示且文本与要求逐字一致，`cleanup` 恢复阶段仍保留，完整 GUI 流程（预演→发送→结果）持续可见，重置后隐藏；抓取在 token 事件之后若失败则隐藏，避免在未交付 token 的错误页误导。`compileall`、hygiene、whitespace 与 GitHub Actions 检查以及 alpha.2 冻结构建/发布核对见 `docs/evidence.md` §10（构建后补记）。
-- alpha.2 的提示路径暂仅由离线 Tk 事件/流程测试与冻结 GUI 初始化冒烟覆盖，尚未用真实抓包对新增提示做实机确认；alpha.1 的“真实发送尚未在本系列 alpha live”边界不变。
+- 离线：**135 项** unittest 通过（较 alpha.1 的 133 新增 2 项）：验证 `captured` 事件即显示且文本与要求逐字一致，`cleanup` 恢复阶段仍保留，完整 GUI 流程（预演→发送→结果）持续可见，重置后隐藏；抓取在 token 事件之后若失败则隐藏，避免在未交付 token 的错误页误导。`compileall`、hygiene、whitespace 通过。独立全测首次运行遇到一次既有 `RelayDrainTests` Windows 关闭监听瞬时断言失败（alpha.1 已记录的旧测试，未修改），重跑135项 OK；随后干净树构建内置的全测再次135项 OK。
+- **冻结构建**：合并便携包由干净树 commit `a6ebbc511cbd846768d783ac270952c36da73f6a` 构建（`BUILD_INFO.txt`: `version: 0.4.0-alpha.2`, `source_tree_dirty: no`, 2026-12-30T14:41:45Z, Python 3.13.9 / PyInstaller 6.16.0, 未签名）。980 entries、17,553,753 bytes，SHA-256 `2786360cac3033aba72effc3e15ab40493b2e87868b115395660ae2a0bb13961`。冻结 smoke：版本 `hd2-bluecoin 0.4.0-alpha.2`、默认单选 dry-run、非法输入退出2、受保护 `--out`、CLI/GUI helper 外部 state 拒绝、真实 Tk GUI 初始化（`system_level=ready`）、最终 ZIP 解压后版本/dry-run均通过。
+- **发布分包**：CLI-only `1ec0bb0018107c41a48f64eb8444e01f1b35d2cf6782478d77edc64d86ea8066`（15,231,486 bytes）与 GUI-only `074142c5b8eafb6c6321bdf81a66ced0f3a121c3385a941e5bb18180ab5571b7`（15,419,716 bytes），各980 entries；从同一已验证便携目录仅省去另一入口并加 `EDITION.txt`，各自解压通过离线 smoke（CLI 版本/单奖励 dry-run/受保护输出；GUI 初始化/helper）。LF `SHA256SUMS.txt` 359 bytes、SHA-256 `bcb68d999ef6f3c4daaa68e11a60fdb54af3773a9c7ab4b794fae1a52a5e32cb`；暂存 `sha256sum -c` 三包 OK。
+- **CI 与边界**：功能/构建提交 `a6ebbc5` 的 GitHub Actions `checks` run `52772361870` success；发布均为 pre-release `v0.4.0-alpha.2`，四资产 API 核对/最终文档见 `docs/evidence.md` §10。alpha.2 的新提示仅由离线 Tk 事件/流程测试与冻结 GUI 初始化冒烟覆盖，未用真实抓包对提示做实机确认；alpha.1/alpha.2 的新单奖励发送未做真实奖励请求 live，不改变该边界。
 
 ## 0.4.0-alpha.1 — 2026-12-30
 

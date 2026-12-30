@@ -344,3 +344,51 @@
 
 - **核对范围**：核对依据是 GitHub API 返回的服务端 digest、字节数、上传状态，与本地暂存 `sha256sum -c`/asset-info 及发布说明一致；本机没有重新下载三个大 ZIP 再复算（API 已确认上传完整）。发布正文由仓库版本化说明文件上传，完整校验值/alpha 未 live 边界随发布可见。
 - **CI 与最终状态**：发布目标文档提交 `aa570cf…ad1` 的 GitHub Actions `checks` run `52765406301` 为 success（其后可能还有仅追加本节 API 核对记录的提交，以 main 最新 Actions 为准）。Alpha 仍是“已发布预发布版的离线验证候选”，不是已 live 验证的单奖励正式版；旧 `v0.3.0-rc.2` 及其历史实测保留不变。
+
+## 10. 0.4.0-alpha.2 抓到 token 后可关闭游戏提示（2026-12-30，离线实现与打包）
+
+### 10.1 需求与实现
+
+- 用户要求：在抓到 token、可以关闭游戏时显示提示“token已获取，现在可以关闭游戏，但是重新登录需要重新获取token”。需求出现在 GUI 恢复阶段过长的讨论之后；用户同时明确要求暂不实现“短间隔连发后长等待”，只回答是否合理，因此本节不含该模式的代码。
+- `hd2bluecoin/gui.py`：新增模块常量 `TOKEN_CAPTURED_CLOSE_HINT`，文本与需求逐字一致；`BlueCoinApp` 初始化 `token_close_hint_visible=False`；状态卡 `status_detail` 下新增独立加粗绿色 `tk.Label` `token_close_hint`（默认未 pack，`wraplength=840`）。`_set_token_close_hint(visible)` 只在显示时 pack、隐藏时清空文本并 pack_forget；不更改 `status_title/status_detail` 布局与其它状态。
+- 触发：`_on_capture_event` 收到 `event.phase == "captured"` 时立即 `_set_token_close_hint(True)`，此时 token 已由抓取线程从请求头读入，尚未完成排空/交回 GUI。紧接着 `event.phase == "cleanup"` 只调用 `_set_status("正在恢复系统…", ...)`，独立标签继续保持显示。预演中/发送中/结果页的 `_render_status` 不隐藏它；`_clear_secrets()`（“完成”、不发送并重置、清理成功、关窗销毁等）与 `_handle_capture_error()` 隐藏。
+- 用户流程：提示说明 token 已取得且可关闭游戏；关闭游戏不吊销 token，但新建登录会话会使旧 token 失效，重新登录后须重新抓取。若继续留在游戏里，180秒排空默认和 UI 流程不变。未修改 capture/proxy/client 的生命周期、发送/冷却/429策略或诊断字段；提示文本没有 token 实际值。
+- 依据与范围：研究仓早期交付文档 `THIRDPARTY-HD2BLUECOIN-RE-2026-12-05.md` §12.4.3–12.4.8（2026-12-13 自有测试号）：强杀/WM_CLOSE/游戏内菜单 Quit 后旧 token 仍可只读使用；新会话建立后旧 token401；同机换账号也顶掉旧 token（IP/设备因素未拆分）；TTL上界未测，服务器策略可能变化。因此提示是告知，不表示关闭游戏会吊销 token。
+
+### 10.2 测试与 CI
+
+- `tests/test_gui_flow.py`：新增 `test_token_close_hint_appears_at_capture_and_survives_recovery_phase`（初始隐藏；captured即pack且文本精确；cleanup后仍可见且状态标题为正在恢复系统）、`test_token_close_hint_hidden_if_capture_fails_after_token_event`（出现后抓取失败且未交付token则隐藏）。扩展现有 happy-path（捕获→预演可见、发送→结果仍可见、重置隐藏）。`tests.test_gui_flow` 13项通过；完整套件 **Ran 135 tests ... OK**（alpha.1为133，新增2）。
+- `python -X utf8 -m compileall -q hd2bluecoin tests tools` 通过；`check_hygiene.py --repo .` 最终 tracked 计数随docs提交核对；`git diff --check` 通过。
+- **既有偶发测试**：修改后首次本地全测在 `RelayDrainTests.test_stop_grace_keeps_accepted_tunnel_until_peer_closes` 的 Windows `connect_ex != 0` 断言失败一次（135测试中1失败）；未改该测试/代理，重跑完整135项 OK。这与§9.3已记录的旧现象一致，并非新增提示逻辑引入；clean-tree 构建内置的全测再次135项 OK。
+- GitHub Actions：功能/构建提交 `a6ebbc511cbd846768d783ac270952c36da73f6a` 的 `checks` run `52772361870` conclusion success。最终文档提交见§10.6。
+
+### 10.3 干净树 alpha.2 构建
+
+- 在主仓提交并推送后，以 `git worktree add --detach <仓外临时工作区>/hd2bluecoin-alpha2-build-20261230 a6ebbc5...` 创建干净 worktree；执行 `python -X utf8 tools/build_portable.py` 退出0。主工作区旧 dist 不由本轮覆盖。
+- 构建输出：version0.4.0-alpha.2；内置unittest `Ran 135 tests in 7.843s / OK`；PyInstaller onedir CLI+GUI；冻结CLI `--version: hd2-bluecoin 0.4.0-alpha.2`；`frozen GUI initialization ok (system_level=ready)`；`BUILD OK`；980 entries。
+- `BUILD_INFO.txt`: `git_commit: a6ebbc511cbd846768d783ac270952c36da73f6a`, `source_tree_dirty: no`, `built_utc: 2026-12-30T14:41:45.604000+00:00`, Python3.13.9 / PyInstaller6.16.0 / win32 nt AMD64, `code_signing: unsigned`, `live_validated: no (offline smoke only for this frozen build)`。
+
+### 10.4 发布资产与离线冒烟
+
+| 资产 | 字节数 | entries | SHA-256 |
+|---|---:|---:|---|
+| `hd2-bluecoin-case-0.4.0-alpha.2-windows-x64-portable.zip` | 17,553,753 | 980 | `2786360cac3033aba72effc3e15ab40493b2e87868b115395660ae2a0bb13961` |
+| `hd2-bluecoin-case-0.4.0-alpha.2-windows-x64-cli.zip` | 15,231,486 | 980 | `1ec0bb0018107c41a48f64eb8444e01f1b35d2cf6782478d77edc64d86ea8066` |
+| `hd2-bluecoin-case-0.4.0-alpha.2-windows-x64-gui.zip` | 15,419,716 | 980 | `074142c5b8eafb6c6321bdf81a66ced0f3a121c3385a941e5bb18180ab5571b7` |
+| `SHA256SUMS.txt` | 359 | — | `bcb68d999ef6f3c4daaa68e11a60fdb54af3773a9c7ab4b794fae1a52a5e32cb` |
+
+- 仓外暂存目录由上一版私有派生脚本适配版本/目录/哈希后生成CLI-only与GUI-only：从同一已验证便携目录取980文件，仅省去另一顶层exe、保留对应exe及共享 `_internal/`/许可/文档、增加 `EDITION.txt`；没有重新编译/替换二进制。合并ZIP保持原哈希。ZIP无重复名、均在版本根目录下、无 `.pem/.key/.pfx/.p12/.token`/session_token 文件名。
+- 暂存目录 `sha256sum -c SHA256SUMS.txt` 三包 OK；manifest为LF，SHA-256及字节数见上表。
+- **合并包冻结离线 smoke**（构建脚本）：合成 token/keyblock 的 CLI dry-run（`reward_mix_id=2254107389`, `activities=[2140130854]`, `max_requests=1`, `keyblock_bytes=512`，无 sensitive泄漏）、非法输入 exit2、受保护 `--out` exit2且无文件、CLI/GUI frozen helper对目录外state均拒绝、GUI Tk初始化smoke `app_version=0.4.0-alpha.2/phase=start/root_children>=1/system_level=ready`、最终ZIP解压后版本及dry-run通过。
+- **CLI-only** 从最终ZIP解压：`--version` 0.4.0-alpha.2；合成 dry-run `mode=dry-run/reward_mix_id=2254107389/activities=[2140130854]/max_requests=1` 无 synthetic token 泄漏；bundle内 `--out` exit2拒绝。
+- **GUI-only** 从最终ZIP解压：真实Tk初始化 `ok=true, app_version=0.4.0-alpha.2, phase=start, root_children=1, system_level=ready`；helper arm目录外state返回1且ok=false/outside approved capture directory。
+- **范围限制**：冻结GUI初始化冒烟仅启动到start，不执行真实抓取、不说提示出现；新增提示仅由离线Tk事件/流程测试覆盖，尚未在冻结alpha.2上用真实抓包或人工鼠标确认。alpha单奖励发送也未做真实奖励live；全部为离线检查。
+
+### 10.5 文档
+
+- 新增 `docs/releases/v0.4.0-alpha.2.md`（特性、依据、用法、下载选择、校验值、验证范围、无429新模式的边界）。README首屏/当前版本/下载/哈希/GUI流程/限制/发布说明入口更新为alpha.2；SECURITY当前预发布段更新并新增“token不能靠关闭游戏吊销”安全边界；CHANGELOG顶部新增alpha.2；PORTABLE_README更新GUI抓到后提示/可退出与历史版本说明；HANDOFF顶部加入alpha.2交接。alpha.1/rc.2历史文档及其资产保持不变。
+- 构建提交 `a6ebbc5` 内 README/CHANGELOG/PORTABLE_README 已说明alpha.2提示；构建时README校验值尚写明以Release摘要为准，最终文档提交补入实际SHA-256与发布核对。以最终main文档为准，二进制来自a6ebbc5干净树。
+
+### 10.6 GitHub Release v0.4.0-alpha.2
+
+- 发布记录待 `gh release create` 后核对并追加于此。

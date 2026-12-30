@@ -58,9 +58,15 @@
 
 CLI-only 与 GUI-only 是由同一份 clean-tree 便携构建目录派生的分包：仅省去另一个 exe，并分别通过离线冒烟（CLI 版本/单选预演/受保护输出；GUI 的 Tk 初始化、版本和 helper 外部 state 拒绝）。这是 alpha 预发布；需要旧版三活动发送或已有 rc.2 验证记录时可在 Releases 中继续下载 [v0.3.0-rc.2](https://github.com/deepseekv41flash/hd2-bluecoin-case/releases/tag/v0.3.0-rc.2)（其 SHA-256 与历史实测见 [rc.2 发布说明](docs/releases/v0.3.0-rc.2.md)）。
 
-SHA-256：以 Release 的 `SHA256SUMS.txt` 为准。
+SHA-256：
 
-下载后先核对：`Get-FileHash .\<下载的ZIP名> -Algorithm SHA256`。**构建未签名**，SmartScreen 或安全软件可能提示未知发布者；请只从本仓库 GitHub Releases 或你信任的本地构建获取，并核对 SHA-256。解压后目录内 `PORTABLE_README.txt` 有快速说明，`THIRD_PARTY_NOTICES.txt` 与 `licenses/` 是第三方组件声明。alpha 发布说明见 [docs/releases/v0.4.0-alpha.2.md](docs/releases/v0.4.0-alpha.2.md)。
+```text
+074142c5b8eafb6c6321bdf81a66ced0f3a121c3385a941e5bb18180ab5571b7  hd2-bluecoin-case-0.4.0-alpha.2-windows-x64-gui.zip
+1ec0bb0018107c41a48f64eb8444e01f1b35d2cf6782478d77edc64d86ea8066  hd2-bluecoin-case-0.4.0-alpha.2-windows-x64-cli.zip
+2786360cac3033aba72effc3e15ab40493b2e87868b115395660ae2a0bb13961  hd2-bluecoin-case-0.4.0-alpha.2-windows-x64-portable.zip
+```
+
+下载后先核对：`Get-FileHash .\<下载的ZIP名> -Algorithm SHA256`。**构建未签名**，SmartScreen 或安全软件可能提示未知发布者；请只从本仓库 GitHub Releases 或你信任的本地构建获取，并核对 SHA-256。解压后目录内 `PORTABLE_README.txt` 有快速说明，`THIRD_PARTY_NOTICES.txt` 与 `licenses/` 是第三方组件声明。alpha 发布说明见 [docs/releases/v0.4.0-alpha.2.md](docs/releases/v0.4.0-alpha.2.md)，其中列出三个 ZIP 的完整校验值与验证范围。
 
 #### 自行本地构建（开发者）
 

@@ -6,9 +6,27 @@
 >
 > **前基线提交**：`fb54720b100205a5702f3a04366d382d1b8b3fd0`（`0.2.0-rc.1`）；rc.2 的代码/构建提交为 `59748bf96fab28d057d405543112ea091442d043`，最终文档提交以 `git log` 为准；下方 rc.1/0.2.0 记录保留为已验证基线
 >
-> **当前版本与形态**：`0.4.0-alpha.1`（单轮单选奖励 mixId 的功能候选 alpha），Python 3.11+ / Windows CLI + Tkinter/ttk 单窗口 GUI + PyInstaller onedir 便携包。**alpha 已从干净树 commit `8e35be0750f11be52666d50a32d79a70b0ad31bf` 构建并通过 133 项离线测试、冻结离线 smoke 和分包 smoke；尚未对新的单奖励机制做真实发送 live**。当前预发布版 [v0.4.0-alpha.1](https://github.com/deepseekv41flash/hd2-bluecoin-case/releases/tag/v0.4.0-alpha.1) 提供合并便携包 + CLI-only + GUI-only ZIP + SHA256SUMS；承继的抓包/防火墙逻辑未改，其 live 记录来自前一个预发布版 [v0.3.0-rc.2](https://github.com/deepseekv41flash/hd2-bluecoin-case/releases/tag/v0.3.0-rc.2)（仍保留下载；2026-12-30 已在自有测试号完成 rc.2 冻结 CLI 与 env-gated GUI live，rc.1 的 180 秒排空/多轮/限流见 evidence §7，rc.2 见 §8，alpha 离线证据见 §9）。未做代码签名、无自动更新**
+> **当前版本与形态**：`0.4.0-alpha.2`（单奖励发送 + 抓到 token 后可关闭游戏提示的功能候选 alpha），Python 3.11+ / Windows CLI + Tkinter/ttk 单窗口 GUI + PyInstaller onedir 便携包。**alpha.2 已从干净树 commit `a6ebbc511cbd846768d783ac270952c36da73f6a` 构建并通过 135 项离线测试、冻结离线 smoke 和分包 smoke；新增提示尚未用真实抓包在冻结包实机确认，alpha 系列的单奖励发送尚未做真实奖励 live**。当前预发布版 [v0.4.0-alpha.2](https://github.com/deepseekv41flash/hd2-bluecoin-case/releases/tag/v0.4.0-alpha.2) 提供合并便携包 + CLI-only + GUI-only ZIP + SHA256SUMS；上一版 `v0.4.0-alpha.1`（单奖励机制，clean-tree commit `8e35be0`，133 测试）与 `v0.3.0-rc.2` 保留可下载。承继的抓包/防火墙逻辑未改，实机抓包 live 记录来自 rc.2（自有测试号；rc.1 的 180 秒排空/多轮/限流见 evidence §7，rc.2 见 §8，alpha.1 见 §9，alpha.2 见 §10）。未做代码签名、无自动更新**
 
 这份文档给下一会话或下一位维护者直接接手用。聊天记录不是前提；先读本文，再按需查 [README](../README.md)、[SECURITY](../SECURITY.md)、[evidence](evidence.md)、[CHANGELOG](../CHANGELOG.md) 和源码。
+
+## 0.4.0-alpha.2 最新交接（2026-12-30，优先阅读）
+
+> 本段优先于下方 alpha.1/rc.2 记录。alpha.2 仅新增抓取提示并继承 alpha.1 单奖励发送；**未实现短间隔连发后长等待/重试模式**（该提议只做了是否合理的讨论，未写代码）。
+
+### 新功能：抓到 token 后可关闭游戏提示
+
+- 需求：抓到 token、可以关闭游戏时显示精确提示 `token已获取，现在可以关闭游戏，但是重新登录需要重新获取token`。
+- `hd2bluecoin/gui.py`：新增模块常量 `TOKEN_CAPTURED_CLOSE_HINT`（逐字同需求）；`BlueCoinApp` 新状态 `token_close_hint_visible` 与状态卡内独立加粗绿色标签 `token_close_hint`；`_set_token_close_hint(visible)` 显示/隐藏。`_on_capture_event` 在 `event.phase == "captured"` 时立即置可见；`cleanup` 事件仍更新“正在恢复系统…”标题与细节但不会覆盖独立标签。提示在 `previewing/preview/sending/result` 持续显示，直到 `_clear_secrets()`（完成/不发送重置/清理完成/关窗）或 `_handle_capture_error()` 隐藏。未改 capture/proxy/client 的协议、180 秒排空、发送数量/默认/冷却/429逻辑。
+- 依据：研究仓早期交付文档 `THIRDPARTY-HD2BLUECOIN-RE-2026-12-05.md` §12.4.3–12.4.8（2026-12-13，自有测试号）：强杀、WM_CLOSE、游戏内菜单 Quit 后 token 仍有效；新登录会话使旧 token401（同机切账号也顶掉，IP/设备未拆分）；TTL上界未测、服务器策略可能变化。GUI 提示只做告知，不把关闭游戏当吊销；正常退出游戏可让排空提前完成，但发送完成前不能重新登录。
+- 测试 `tests/test_gui_flow.py`：新增2项——captured即显示精确文本、cleanup恢复阶段仍保留；抓取在 token 事件后失败则隐藏（未向GUI交付token，不误导）。原 happy path 增断言：预演/发送/结果期间可见且文本精确，重置后隐藏。Tk 测试13项通过，总套件135项（+2）。
+
+### 版本、构建、发布
+
+- 版本 `0.4.0-alpha.2`（`__init__.py`/`pyproject.toml`）。功能/构建提交 `a6ebbc511cbd846768d783ac270952c36da73f6a` 的 CI run `52772361870` success。独立全测首次遇既有 `RelayDrainTests` Windows 时序断言偶发失败一次，重跑135项 OK；随后干净树构建内置全测再次135项 OK（旧测试/代理未改，alpha.1亦记录过该旧问题）。
+- clean-tree 构建在仓外临时 worktree（commit `a6ebbc5`）执行 `python -X utf8 tools/build_portable.py` 退出0：135 tests OK、`frozen CLI --version: hd2-bluecoin 0.4.0-alpha.2`、`frozen GUI initialization ok (system_level=ready)`、ZIP/extract smoke OK。`BUILD_INFO`: version0.4.0-alpha.2、source_tree_dirty:no、built_utc2026-12-30T14:41:45Z、Python3.13.9/PyInstaller6.16.0/unsigned/live_validated:no。
+- 资产（仓外暂存，LF manifest `sha256sum -c`三包OK）：portable `2786360c…13961`（17,553,753 bytes，980 entries）；CLI-only `1ec0bb00…a8066`（15,231,486 bytes，980 entries）；GUI-only `074142c5…571b7`（15,419,716 bytes，980 entries）；`SHA256SUMS.txt` 359 bytes digest `bcb68d99…e32cb`。分包由同一已验证便携目录派生，仅省略另一入口并加 `EDITION.txt`，从ZIP解压通过离线 smoke。
+- 当前预发布版 [v0.4.0-alpha.2](https://github.com/deepseekv41flash/hd2-bluecoin-case/releases/tag/v0.4.0-alpha.2)；发布正文为 `docs/releases/v0.4.0-alpha.2.md`，最终 docs target/四资产 API digest核对与完整表见 `docs/evidence.md` §10.6。alpha.2 新提示只经过离线 Tk 测试 + 冻结 GUI 初始化 smoke；未用真实抓包验证新增提示；alpha 单奖励发送未做真实奖励 live。alpha.1/rc.2 历史证据保留，新包必须解压到新的目录并启动新的 exe，旧运行窗口不会热更新。
 
 ## 0.4.0-alpha.1 最新交接（2026-12-30，优先阅读）
 
