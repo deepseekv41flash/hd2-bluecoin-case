@@ -327,4 +327,20 @@
 
 - 新增 `docs/releases/v0.4.0-alpha.1.md`：下载选择、三包 SHA-256、四 mixId 映射/默认/别名、CLI/GUI 用法、构建与离线验证、未 live 的边界。README 首屏/快速开始/命令与限制改为当前 alpha，并保留 rc.2 历史标签；SECURITY 同样区分当前 alpha 与历史 rc.2；CHANGELOG 新增顶部 alpha 条目；PORTABLE_README 更新当前 GUI/CLI 用法并在构建 commit 前提交（因此合并包与分包内已包含更新后的单奖励快速说明）。
 - 注意：构建提交 `8e35be0` 内打包的 README/CHANGELOG 是构建当时的版本，尚不含构建后补记的实际 SHA-256/发布核对；最终 main 文档（本文件、release notes、README 哈希）为准，二进制本身来自 `8e35be0` 干净树。
-- 发布状态/API核对将在 `gh release create` 后由后续文档提交记录在本节。
+- 发布与 API 核对结果见 §9.6；最终 main 文档（本文件、release notes、README 哈希）为权威，合并包/分包内构建时 README 与 CHANGELOG 是 `8e35be0` 当时版本，不含发布后补记的 SHA-256。
+
+### 9.6 GitHub Release v0.4.0-alpha.1（功能候选 pre-release）
+
+- **发布命令与结果**：`gh release create v0.4.0-alpha.1` 上传暂存目录的三个 ZIP 与 LF `SHA256SUMS.txt`，`--prerelease --notes-file docs/releases/v0.4.0-alpha.1.md --target aa570cf5dc70a2de61ee52e44acb62b3afb19ad1` 退出0并返回 <https://github.com/deepseekv41flash/hd2-bluecoin-case/releases/tag/v0.4.0-alpha.1>。
+- **GitHub API 核对**（发布后 `gh release view v0.4.0-alpha.1 --json tagName,name,isDraft,isPrerelease,publishedAt,url,targetCommitish,assets`）：`tagName=v0.4.0-alpha.1`、`name=v0.4.0-alpha.1 — 单轮单选奖励 mixId（功能候选）`、`isDraft=false`、`isPrerelease=true`、`publishedAt=2026-12-30T14:02:00Z`、`targetCommitish=aa570cf5dc70a2de61ee52e44acb62b3afb19ad1`、页面 URL 同上。`git ls-remote origin` 中 `refs/tags/v0.4.0-alpha.1` 指向 `aa570cf…ad1`，main 同为该提交；旧 `refs/tags/v0.3.0-rc.2` 仍指向 `237756e…`，未被移动/覆盖。
+- **Release assets（四件，均 `state=uploaded`）**：
+
+| 资产 | API size (bytes) | API digest (`sha256:`) | 与上表§9.4/本地清单/暂存文件 |
+|---|---:|---|---|
+| `hd2-bluecoin-case-0.4.0-alpha.1-windows-x64-cli.zip` | 15,227,543 | `23d49ec49c151c396aaae71976ab61722c3859ab4f806c31c8876d2d00da8c85` | 一致 |
+| `hd2-bluecoin-case-0.4.0-alpha.1-windows-x64-gui.zip` | 15,415,148 | `767d9d65e1b0e23371cfd30ed49adcb066cc1c8f12a1ebad45d6cfb7398c0f06` | 一致 |
+| `hd2-bluecoin-case-0.4.0-alpha.1-windows-x64-portable.zip` | 17,549,186 | `b44ed7d1b80a9a885fe5ff5879a1bb4c48b6ce16935316bef424eb7f48893e10` | 一致 |
+| `SHA256SUMS.txt` | 359 | `f7b103e53997168043dbcab8d3591199e0770c920712b000ffdeba2a7cba2530` | 一致；LF 换行、包含三包哈希 |
+
+- **核对范围**：核对依据是 GitHub API 返回的服务端 digest、字节数、上传状态，与本地暂存 `sha256sum -c`/asset-info 及发布说明一致；本机没有重新下载三个大 ZIP 再复算（API 已确认上传完整）。发布正文由仓库版本化说明文件上传，完整校验值/alpha 未 live 边界随发布可见。
+- **CI 与最终状态**：发布目标文档提交 `aa570cf…ad1` 的 GitHub Actions `checks` run `52765406301` 为 success（其后可能还有仅追加本节 API 核对记录的提交，以 main 最新 Actions 为准）。Alpha 仍是“已发布预发布版的离线验证候选”，不是已 live 验证的单奖励正式版；旧 `v0.3.0-rc.2` 及其历史实测保留不变。

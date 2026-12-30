@@ -18,8 +18,8 @@
 - **冻结构建**：合并便携包由干净树 commit `8e35be0750f11be52666d50a32d79a70b0ad31bf` 构建（`BUILD_INFO.txt`: `version: 0.4.0-alpha.1`, `source_tree_dirty: no`, 2026-12-30T13:59:10Z, Python 3.13.9 / PyInstaller 6.16.0, 未签名）。980 entries、17,549,186 bytes，SHA-256 `b44ed7d1b80a9a885fe5ff5879a1bb4c48b6ce16935316bef424eb7f48893e10`。构建时 133 项 unittest 通过；冻结 smoke 校验 `--version`、默认单选 dry-run（`reward_mix_id=2254107389`, `activities=[2140130854]`, `max_requests=1`）、非法输入退出2、受保护 `--out` 拒绝、CLI/GUI helper 外部 state 拒绝、GUI Tk 初始化（`system_level=ready`），以及从最终 ZIP 解压后的版本/dry-run。
 - **发布分包**：从同一已验证便携目录派生 CLI-only（`23d49ec49c151c396aaae71976ab61722c3859ab4f806c31c8876d2d00da8c85`, 15,227,543 bytes）与 GUI-only（`767d9d65e1b0e23371cfd30ed49adcb066cc1c8f12a1ebad45d6cfb7398c0f06`, 15,415,148 bytes），各 980 entries；仅省去另一个 exe 并加 `EDITION.txt`，不重新编译。分别从 ZIP 解压通过离线冒烟：CLI 版本/单奖励 dry-run/受保护输出；GUI 初始化 `app_version=0.4.0-alpha.1, phase=start, root_children=1, system_level=ready` 与 helper 目录外 state 拒绝。三个 ZIP 与 LF 换行的 `SHA256SUMS.txt`（359 bytes, SHA-256 `f7b103e53997168043dbcab8d3591199e0770c920712b000ffdeba2a7cba2530`）随 alpha prerelease 发布。
 - **构建观察（既有测试时序）**：构建期间 `RelayDrainTests.test_stop_grace_keeps_accepted_tunnel_until_peer_closes` 在 Windows 上偶发 `connect_ex` 在 accept 线程退出后的极短窗口仍返回 0；独立重跑该测试/类通过，随后完整构建的 133 项全测通过。本版未改该既有测试或代理实现，只如实记录该离线断言的非确定性；alpha 发布依据为实际成功的完整构建和离线冒烟。
-- **CI**：提交 `e062482`（功能实现）、`3b0fa4b`（便携说明/冒烟初始修改）、`8e35be0`（构建 dry-run schema 修正）的 `checks` 均 success；最终文档提交见 `docs/evidence.md` §9。
-- **alpha 边界与发布**：`0.4.0-alpha.1` 为功能候选 alpha，**尚未对新的单奖励发送机制做真实发送 live**；已发布为 GitHub pre-release（tag `v0.4.0-alpha.1`，发布时 target 为包含本说明与校验值的文档提交），保留历史 `v0.3.0-rc.2` 预发布及其实测记录不变。
+- **CI**：提交 `e062482`（功能实现，run `52764221102`）、`3b0fa4b`（便携说明/冒烟初始修改，run `52764374447`）、`8e35be0`（构建 dry-run schema 修正，run `52764550317`）、`aa570cf`（发布说明与校验值，run `52765406301`）的 `checks` 均 success；发布与 API 核对见 `docs/evidence.md` §9.6。
+- **alpha 边界与发布**：`0.4.0-alpha.1` 为功能候选 alpha，**尚未对新的单奖励发送机制做真实发送 live**；已发布为 GitHub pre-release（tag `v0.4.0-alpha.1`，target `aa570cf`，`isDraft=false/isPrerelease=true`；四资产 API 报告 digest/字节数与本地一致），保留历史 `v0.3.0-rc.2` 预发布及其实测记录不变。
 
 ## 0.3.0-rc.2 — 2026-12-30
 
