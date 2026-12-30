@@ -20,7 +20,7 @@ from .capture import CaptureError, CaptureEvent, capture_home
 from .constants import API_HOST
 from .hostsfile import active_api_mappings, decode_hosts, system_hosts_path
 from .keyblock import KeyblockError, extract_legacy_keyblock, find_game_exe
-from .client import MAX_PASSES
+from .client import MAX_PASSES, DEFAULT_BATCH_SIZE, DEFAULT_BATCH_COOLDOWN_SECONDS
 
 CAPTURE_CA_SUBJECT = "HD2 BlueCoin Case Local Capture CA"
 CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
@@ -263,6 +263,35 @@ def parse_send_plan(passes_text: object, interval_text: object) -> tuple[int, fl
     return passes, interval
 
 
+def parse_mode_send_plan(
+    mode_label: object, passes_text: object, interval_text: object,
+    batch_size_text: object, batch_cooldown_text: object,
+) -> dict:
+    """Validate GUI mode/batch controls without network; steady ignores burst fields."""
+    from .gui import SEND_MODE_OPTIONS
+
+    mapping = {label: key for key, label in SEND_MODE_OPTIONS}
+    key = mapping.get(str(mode_label), str(mode_label))
+    if key not in mapping.values():
+        raise ValueError("请选择有效的发送模式。")
+    passes, interval = parse_send_plan(passes_text, interval_text)
+    if key == "steady":
+        return {"mode": key, "passes": passes, "pass_interval": interval, "batch_size": None, "batch_cooldown": None}
+    try:
+        batch_size = int(str(batch_size_text).strip())
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"批量大小必须是 1 到 {MAX_PASSES} 的整数。") from exc
+    if not (1 <= batch_size <= MAX_PASSES):
+        raise ValueError(f"批量大小必须是 1 到 {MAX_PASSES} 的整数。")
+    try:
+        batch_cooldown = float(str(batch_cooldown_text).strip())
+    except (TypeError, ValueError) as exc:
+        raise ValueError("批后冷却必须是 0 到 300 秒之间的数字。") from exc
+    if not math.isfinite(batch_cooldown) or not (0 <= batch_cooldown <= 300):
+        raise ValueError("批后冷却必须是 0 到 300 秒之间的数字。")
+    return {"mode": key, "passes": passes, "pass_interval": interval, "batch_size": batch_size, "batch_cooldown": batch_cooldown}
+
+
 def activity_failure_hint(item: dict) -> str:
     """Translate one non-rewarded activity result into an actionable hint."""
     status = item.get("status")
@@ -271,7 +300,7 @@ def activity_failure_hint(item: dict) -> str:
     if item.get("network_error"):
         return "网络/TLS 错误，未取得服务器回执。请检查网络后重新开始；不要立即重复发送。"
     if status == 429:
-        hint = "触发限流（HTTP 429）。已立即停止本轮及后续所有轮次，不重试，也不会自动等待后重发。"
+        hint = "触发限流（HTTP 429）。若这是最终结果，说明有界自动等待重试额度已用尽或上限设为0；默认会等待约65秒再重试该待完成轮。其他失败不会重试。"
         if item.get("retry_after"):
             hint += f" 服务器 Retry-After：{item['retry_after']}。"
         return hint
@@ -294,26 +323,32 @@ def activity_failure_hint(item: dict) -> str:
 
 def describe_stopped_reason(report: dict) -> str:
     """Summarize the stop reason and pass aggregate from a redeem report."""
-    reasons = {"not_accepted": "未通过签名验证", "no_rewards": "请求被接受但没有奖励"}
+    reasons = {"not_accepted": "未通过签名验证", "no_rewards": "请求被接受但没有奖励", "rate_limited": "达到429自动等待重试上限"}
     reason = report.get("stopped_reason")
     items = report.get("activities") or []
     passes_requested = int(report.get("passes_requested", 1) or 1)
     passes_completed = int(report.get("passes_completed", 0 if reason else passes_requested) or 0)
     if not reason:
+        note = (
+            f"期间遇到 HTTP 429 共 {report.get('rate_limit_events', 0)} 次，已等待重试 {report.get('rate_limit_waits', 0)} 次后完成。"
+            if report.get("rate_limited") else ""
+        )
         if passes_requested > 1:
             return (
-                f"计划的 {passes_requested} 轮全部完成，所有请求均被服务器接受并返回奖励。"
+                f"计划的 {passes_requested} 轮全部完成，所有请求最终均被服务器接受并返回奖励。" + note +
                 "奖励由服务器决定，不保证未来可用或可重复领取。"
             )
-        sent = int(report.get("requests_sent") or len(items) or 1)
-        return f"本次发送的 {sent} 条请求均被服务器接受并返回奖励。奖励由服务器决定，不保证未来可用或重复领取。"
+        target = int(report.get("activity_total") or 1)
+        return f"本次计划所需的 {target} 条请求最终均被服务器接受并返回奖励。" + note + "奖励由服务器决定，不保证未来可用或重复领取。"
     last = items[-1] if items else None
     reason_label = reasons.get(str(reason), str(reason))
-    if report.get("rate_limited") or (isinstance(last, dict) and last.get("status") == 429):
+    if reason == "rate_limited" or report.get("rate_limit_exhausted") or (isinstance(last, dict) and last.get("status") == 429):
         reason_label = "触发服务器限流（HTTP 429）"
     elif reason == "cancelled":
         reason_label = "已按请求停止后续轮次"
-    base = "已停止：" + reason_label + "。没有重试，也不会自动发送剩余活动。"
+    base = "已停止：" + reason_label + "。剩余请求不会自动发送。"
+    if report.get("rate_limited"):
+        base += f"本次期间 HTTP 429 共 {report.get('rate_limit_events', 0)} 次，完成自动等待重试 {report.get('rate_limit_waits', 0)} 次。"
     if passes_requested > 1:
         base = f"已完成 {passes_completed}/{passes_requested} 轮。" + base + " 后续轮次已停止。"
     if isinstance(last, dict) and reason != "cancelled":
@@ -345,6 +380,14 @@ def sanitize_report(report: dict | None, *, token: str | None = None) -> dict | 
         "pass_interval_seconds": report.get("pass_interval_seconds"),
         "reward_mix_id": report.get("reward_mix_id"),
         "rate_limited": bool(report.get("rate_limited", False)),
+        "rate_limit_exhausted": bool(report.get("rate_limit_exhausted", False)),
+        "rate_limit_events": report.get("rate_limit_events"),
+        "rate_limit_waits": report.get("rate_limit_waits"),
+        "rate_limit_cooldown_seconds": report.get("rate_limit_cooldown_seconds"),
+        "max_rate_limit_retries": report.get("max_rate_limit_retries"),
+        "send_mode": report.get("send_mode"), "batch_size": report.get("batch_size"),
+        "batch_cooldown_seconds": report.get("batch_cooldown_seconds"),
+        "requests_succeeded": report.get("requests_succeeded"),
         "cancelled": bool(report.get("cancelled", False)),
         "activities": [],
     }
@@ -354,6 +397,7 @@ def sanitize_report(report: dict | None, *, token: str | None = None) -> dict | 
         entry: dict[str, Any] = {
             "activity_id": item.get("activity_id"),
             "pass_index": item.get("pass_index", 1),
+            "attempt": item.get("attempt", 1),
             "status": item.get("status"),
             "hash_status": item.get("hash_status"),
             "accepted": item.get("accepted"),

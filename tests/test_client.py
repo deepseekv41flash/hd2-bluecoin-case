@@ -34,7 +34,7 @@ class FakeResponse:
     def __exit__(self, exc_type, exc, tb):
         return False
 
-    def read(self) -> bytes:
+    def read(self, *_args) -> bytes:
         return self._body
 
 
@@ -51,6 +51,21 @@ class SequenceOpener:
         if isinstance(outcome, Exception):
             raise outcome
         return outcome
+
+
+class CancellingEvent:
+    """Event double that marks cancellation when a cooldown wait starts."""
+    def __init__(self) -> None:
+        self.waits: list[float] = []
+        self._set = False
+
+    def is_set(self) -> bool:
+        return self._set
+
+    def wait(self, timeout: float) -> bool:
+        self.waits.append(timeout)
+        self._set = True
+        return True
 
 
 def message_headers(values: dict[str, str] | None = None) -> email.message.Message:
@@ -373,32 +388,130 @@ class RepeatedRedeemTests(unittest.TestCase):
         self.assertNotIn("platformAccountId", dumped)
         self.assertNotIn(BLOCK.hex(), dumped)
 
-    def test_redeem_passes_stops_immediately_on_http_429_with_retry_after(self) -> None:
+    def test_redeem_passes_waits_and_retries_pending_429_with_fresh_signature(self) -> None:
         outcomes = [
-            FakeResponse(200, {"HashStatus": "SignatureValid"}, success_body([1]))
-            for _ in range(3)
+            http_error(429, b'{"message":"slow down"}', {"Retry-After": "17", "HashStatus": ""}),
+            FakeResponse(200, {"HashStatus": "SignatureValid"}, success_body([2254107389])),
         ]
-        outcomes.append(http_error(429, b'{"message":"slow down"}', {"Retry-After": "17", "HashStatus": ""}))
         opener = SequenceOpener(outcomes)
         sleeps: list[float] = []
         report = client.redeem_passes(
-            token=TOKEN, keyblock=BLOCK, ua=UA, key_id=KEY_ID,
-            passes=4, pass_interval=1.0, delay=0.25, opener=opener, sleep=sleeps.append,
+            token=TOKEN, keyblock=BLOCK, ua=UA, key_id=KEY_ID, reward_mix_id=2254107389,
+            passes=1, opener=opener, sleep=sleeps.append,
+        )
+        self.assertTrue(report["ok"])
+        self.assertIsNone(report["stopped_reason"])
+        self.assertEqual(report["passes_completed"], 1)
+        self.assertEqual(report["requests_sent"], 2)
+        self.assertEqual(report["requests_succeeded"], 1)
+        self.assertEqual(report["activity_total"], 1)
+        self.assertTrue(report["rate_limited"])
+        self.assertFalse(report["rate_limit_exhausted"])
+        self.assertEqual(report["rate_limit_events"], 1)
+        self.assertEqual(report["rate_limit_waits"], 1)
+        self.assertEqual(report["max_rate_limit_retries"], client.DEFAULT_MAX_RATE_LIMIT_RETRIES)
+        self.assertEqual(report["rate_limit_cooldown_seconds"], 65.0)
+        self.assertEqual(sleeps, [65.0])
+        self.assertEqual(len(opener.calls), 2)
+        first, second = report["activities"]
+        self.assertEqual((first["status"], first["pass_index"], first["attempt"]), (429, 1, 1))
+        self.assertEqual(first["retry_after"], "17")
+        self.assertFalse(first["rewarded"])
+        self.assertEqual((second["status"], second["pass_index"], second["attempt"]), (200, 1, 2))
+        self.assertTrue(second["rewarded"])
+        payloads = [json.loads(req.data) for req, _timeout in opener.calls]
+        self.assertEqual(payloads[0]["activityId32"], 2140130854)
+        self.assertEqual(payloads[1]["activityId32"], 2140130854)
+        self.assertNotEqual(payloads[0], payloads[1])
+        signatures = [signed_headers(req)["x-signature"] for req, _timeout in opener.calls]
+        self.assertNotEqual(signatures[0], signatures[1])
+        for (req, _timeout), signature in zip(opener.calls, signatures):
+            headers = signed_headers(req)
+            self.assertEqual(signature, signing.compute_signature(
+                body=req.data, ct=int(headers["ct"]), user_agent=UA, key_id=KEY_ID, keyblock=BLOCK,
+            ))
+        self.assertEqual([c["kind"] for c in report["cooldowns"]], ["rate_limit"])
+        self.assertTrue(report["cooldowns"][0]["waited"])
+        self.assertEqual(report["cooldowns"][0]["pass_index"], 1)
+        self.assertEqual(report["cooldowns"][0]["activity_id"], 2140130854)
+        self.assertNotIn(TOKEN, json.dumps(report))
+
+    def test_redeem_passes_zero_retries_restores_immediate_429_stop(self) -> None:
+        outcomes = [
+            FakeResponse(200, {"HashStatus": "SignatureValid"}, success_body([2254107389]))
+            for _ in range(3)
+        ] + [http_error(429, b'{"message":"slow down"}', {"Retry-After": "17", "HashStatus": ""})]
+        opener = SequenceOpener(outcomes)
+        sleeps: list[float] = []
+        report = client.redeem_passes(
+            token=TOKEN, keyblock=BLOCK, ua=UA, key_id=KEY_ID, reward_mix_id=2254107389,
+            passes=4, pass_interval=1.0, max_rate_limit_retries=0, opener=opener, sleep=sleeps.append,
         )
         self.assertFalse(report["ok"])
-        self.assertEqual(report["passes_completed"], 1)
+        self.assertEqual(report["passes_completed"], 3)
         self.assertEqual(report["requests_sent"], 4)
-        self.assertEqual(report["activity_total"], 12)
-        self.assertEqual(report["stopped_reason"], "not_accepted")
+        self.assertEqual(report["requests_succeeded"], 3)
+        self.assertEqual(report["activity_total"], 4)
+        self.assertEqual(report["stopped_reason"], "rate_limited")
+        self.assertTrue(report["rate_limit_exhausted"])
         self.assertTrue(report["rate_limited"])
+        self.assertEqual(report["rate_limit_events"], 1)
+        self.assertEqual(report["rate_limit_waits"], 0)
+        self.assertEqual(report["cooldowns"], [])
         self.assertEqual(len(opener.calls), 4)
-        self.assertEqual(sleeps, [0.25, 0.25, 1.0])
+        self.assertEqual(sleeps, [1.0, 1.0, 1.0])
         item = report["activities"][-1]
-        self.assertEqual(item["pass_index"], 2)
-        self.assertEqual(item["status"], 429)
+        self.assertEqual((item["pass_index"], item["attempt"], item["status"]), (4, 1, 429))
         self.assertEqual(item["retry_after"], "17")
         self.assertFalse(item["rewarded"])
+
+    def test_redeem_passes_429_retry_budget_is_bounded_and_exhaustion_is_terminal(self) -> None:
+        outcomes = [
+            http_error(429, b'{"message":"slow down"}', {"Retry-After": "17", "HashStatus": ""}) for _ in range(3)
+        ] + [FakeResponse(200, {"HashStatus": "SignatureValid"}, success_body([2254107389]))]
+        opener = SequenceOpener(outcomes)
+        sleeps: list[float] = []
+        report = client.redeem_passes(
+            token=TOKEN, keyblock=BLOCK, ua=UA, key_id=KEY_ID, reward_mix_id=2254107389,
+            passes=3, max_rate_limit_retries=2, opener=opener, sleep=sleeps.append,
+        )
+        self.assertFalse(report["ok"])
+        self.assertEqual(report["stopped_reason"], "rate_limited")
+        self.assertTrue(report["rate_limit_exhausted"])
+        self.assertEqual(report["passes_completed"], 0)
+        self.assertEqual(report["requests_sent"], 3)
+        self.assertEqual(report["requests_succeeded"], 0)
+        self.assertEqual(report["activity_total"], 3)
+        self.assertEqual(report["rate_limit_events"], 3)
+        self.assertEqual(report["rate_limit_waits"], 2)
+        self.assertEqual(report["max_rate_limit_retries"], 2)
+        self.assertEqual(len(opener.calls), 3)
+        self.assertEqual(sleeps, [65.0, 65.0])
+        self.assertEqual([item["attempt"] for item in report["activities"]], [1, 2, 3])
+        self.assertEqual(len(report["cooldowns"]), 2)
         self.assertNotIn(TOKEN, json.dumps(report))
+
+    def test_redeem_passes_retry_budget_is_per_run_across_passes(self) -> None:
+        outcomes = [
+            FakeResponse(200, {"HashStatus": "SignatureValid"}, success_body([2254107389])),
+            http_error(429, b'{"message":"slow down"}', {"HashStatus": ""}),
+            FakeResponse(200, {"HashStatus": "SignatureValid"}, success_body([2254107389])),
+        ]
+        opener = SequenceOpener(outcomes)
+        sleeps: list[float] = []
+        report = client.redeem_passes(
+            token=TOKEN, keyblock=BLOCK, ua=UA, key_id=KEY_ID, reward_mix_id=2254107389,
+            passes=2, pass_interval=5.0, max_rate_limit_retries=1, opener=opener, sleep=sleeps.append,
+        )
+        self.assertTrue(report["ok"])
+        self.assertEqual(report["passes_completed"], 2)
+        self.assertEqual(report["requests_sent"], 3)
+        self.assertEqual(report["requests_succeeded"], 2)
+        self.assertEqual(report["rate_limit_waits"], 1)
+        self.assertEqual(report["rate_limit_events"], 1)
+        self.assertEqual(sleeps, [5.0, 65.0])
+        self.assertEqual([item["pass_index"] for item in report["activities"]], [1, 2, 2])
+        self.assertEqual([item["attempt"] for item in report["activities"]], [1, 1, 2])
 
     def test_redeem_passes_stops_on_empty_rewards_after_first_pass(self) -> None:
         outcomes = [
@@ -419,29 +532,238 @@ class RepeatedRedeemTests(unittest.TestCase):
         self.assertEqual(len(opener.calls), 4)
         self.assertEqual(sleeps, [0.1, 0.1, 2.0])
 
-    def test_redeem_passes_cancel_during_cooldown_stops_before_next_pass(self) -> None:
-        import threading
+    def test_redeem_passes_cancel_during_interval_stops_before_next_pass(self) -> None:
         opener = SequenceOpener([
             FakeResponse(200, {"HashStatus": "SignatureValid"}, success_body([1]))
             for _ in range(3)
         ])
-        event = threading.Event()
-        sleeps: list[float] = []
-        def fake_sleep(seconds: float) -> None:
-            sleeps.append(seconds)
-            event.set()
+        event = CancellingEvent()
         report = client.redeem_passes(
             token=TOKEN, keyblock=BLOCK, ua=UA, key_id=KEY_ID,
-            passes=3, pass_interval=2.0, delay=0.1, opener=opener,
-            sleep=fake_sleep, cancel_event=event,
+            reward_mix_id=2254107389, passes=3, pass_interval=2.0, opener=opener,
+            cancel_event=event,
         )
         self.assertFalse(report["ok"])
         self.assertTrue(report["cancelled"])
         self.assertEqual(report["passes_completed"], 1)
-        self.assertEqual(report["requests_sent"], 3)
+        self.assertEqual(report["requests_sent"], 1)
         self.assertEqual(report["stopped_reason"], "cancelled")
-        self.assertEqual(len(opener.calls), 3)
-        self.assertEqual(sleeps, [0.1, 0.1])
+        self.assertEqual(len(opener.calls), 1)
+        self.assertEqual(event.waits, [2.0])
+        self.assertEqual(report["cooldowns"], [])
+
+    def test_burst_mode_sends_batches_back_to_back_then_longs_cooldown(self) -> None:
+        opener = SequenceOpener([
+            FakeResponse(200, {"HashStatus": "SignatureValid"}, success_body([2254107389]))
+            for _ in range(5)
+        ])
+        sleeps: list[float] = []
+        report = client.redeem_passes(
+            token=TOKEN, keyblock=BLOCK, ua=UA, key_id=KEY_ID, reward_mix_id=2254107389,
+            passes=5, send_mode="burst", batch_size=2, batch_cooldown=65.0,
+            pass_interval=25.0, delay=0.75, opener=opener, sleep=sleeps.append,
+        )
+        self.assertTrue(report["ok"])
+        self.assertEqual(report["send_mode"], "burst")
+        self.assertEqual(report["batch_size"], 2)
+        self.assertEqual(report["batch_cooldown_seconds"], 65.0)
+        self.assertEqual(report["requests_sent"], 5)
+        self.assertEqual(report["requests_succeeded"], 5)
+        self.assertEqual(report["passes_completed"], 5)
+        # No intra-batch pause, no pass-interval, and no cooldown after the final pass.
+        self.assertEqual(sleeps, [65.0, 65.0])
+        self.assertEqual([e["kind"] for e in report["cooldowns"]], ["batch", "batch"])
+        self.assertEqual([e["completed_passes"] for e in report["cooldowns"]], [2, 4])
+        self.assertEqual([e["next_pass_index"] for e in report["cooldowns"]], [3, 5])
+        self.assertTrue(all(e["waited"] for e in report["cooldowns"]))
+        self.assertFalse(report["rate_limited"])
+        self.assertEqual(report["rate_limit_events"], 0)
+        self.assertEqual([json.loads(req.data)["activityId32"] for req, _t in opener.calls], [2140130854] * 5)
+        mission_ids = [json.loads(req.data)["missionId"] for req, _t in opener.calls]
+        self.assertEqual(len(set(mission_ids)), 5)
+        self.assertNotIn(TOKEN, json.dumps(report))
+
+    def test_burst_fewer_passes_than_batch_size_has_no_cooldown(self) -> None:
+        opener = SequenceOpener([
+            FakeResponse(200, {"HashStatus": "SignatureValid"}, success_body([2254107389]))
+            for _ in range(3)
+        ])
+        sleeps: list[float] = []
+        report = client.redeem_passes(
+            token=TOKEN, keyblock=BLOCK, ua=UA, key_id=KEY_ID, reward_mix_id=2254107389,
+            passes=3, send_mode="burst", batch_size=8, batch_cooldown=65.0,
+            opener=opener, sleep=sleeps.append,
+        )
+        self.assertTrue(report["ok"])
+        self.assertEqual(report["requests_sent"], 3)
+        self.assertEqual(sleeps, [])
+        self.assertEqual(report["cooldowns"], [])
+        self.assertEqual([item["attempt"] for item in report["activities"]], [1, 1, 1])
+
+    def test_burst_progress_events_cover_429_recovery_and_batch_cooldown(self) -> None:
+        outcomes = [
+            http_error(429, b'{"message":"slow down"}', {"HashStatus": ""}),
+            FakeResponse(200, {"HashStatus": "SignatureValid"}, success_body([2254107389])),
+            FakeResponse(200, {"HashStatus": "SignatureValid"}, success_body([2254107389])),
+        ]
+        opener = SequenceOpener(outcomes)
+        sleeps: list[float] = []
+        events: list[dict] = []
+        report = client.redeem_passes(
+            token=TOKEN, keyblock=BLOCK, ua=UA, key_id=KEY_ID, reward_mix_id=2254107389,
+            passes=2, send_mode="burst", batch_size=1, batch_cooldown=65.0,
+            max_rate_limit_retries=1, opener=opener, sleep=sleeps.append, progress=events.append,
+        )
+        self.assertTrue(report["ok"])
+        self.assertEqual(sleeps, [65.0, 65.0])
+        self.assertEqual(report["rate_limit_events"], 1)
+        self.assertEqual(report["rate_limit_waits"], 1)
+        self.assertEqual([e["event"] for e in events], [
+            "request", "cooldown", "resume", "request", "pass_done",
+            "cooldown", "resume", "request", "pass_done",
+        ])
+        self.assertEqual((events[0]["status"], events[0]["attempt"], events[0]["pass_index"]), (429, 1, 1))
+        self.assertEqual((events[1]["kind"], events[1]["waited_seconds"], events[2]["kind"], events[2]["attempt"]), ("rate_limit", 65.0, "rate_limit", 2))
+        self.assertEqual((events[3]["status"], events[3]["attempt"], events[4]["passes_completed"]), (200, 2, 1))
+        self.assertEqual((events[5]["kind"], events[5]["completed_passes"], events[5]["next_pass_index"], events[6]["kind"]), ("batch", 1, 2, "batch"))
+        self.assertEqual((events[7]["pass_index"], events[7]["attempt"], events[8]["passes_completed"]), (2, 1, 2))
+        self.assertEqual([c["kind"] for c in report["cooldowns"]], ["rate_limit", "batch"])
+        self.assertTrue(all(c["waited"] for c in report["cooldowns"]))
+
+    def test_progress_callback_failure_does_not_abort_sending(self) -> None:
+        opener = SequenceOpener([FakeResponse(200, {"HashStatus": "SignatureValid"}, success_body([2254107389]))])
+        def broken(_event: dict) -> None:
+            raise RuntimeError("observer failed")
+        report = client.redeem_passes(
+            token=TOKEN, keyblock=BLOCK, ua=UA, key_id=KEY_ID, reward_mix_id=2254107389,
+            passes=1, opener=opener, progress=broken,
+        )
+        self.assertTrue(report["ok"])
+        self.assertEqual(len(opener.calls), 1)
+
+    def test_cancel_during_429_cooldown_sends_no_retry(self) -> None:
+        opener = SequenceOpener([
+            http_error(429, b'{"message":"slow down"}', {"HashStatus": ""}),
+            FakeResponse(200, {"HashStatus": "SignatureValid"}, success_body([2254107389])),
+        ])
+        event = CancellingEvent()
+        report = client.redeem_passes(
+            token=TOKEN, keyblock=BLOCK, ua=UA, key_id=KEY_ID, reward_mix_id=2254107389,
+            passes=2, opener=opener, cancel_event=event,
+        )
+        self.assertFalse(report["ok"])
+        self.assertTrue(report["cancelled"])
+        self.assertEqual(report["stopped_reason"], "cancelled")
+        self.assertEqual(report["requests_sent"], 1)
+        self.assertEqual(report["rate_limit_events"], 1)
+        self.assertEqual(report["rate_limit_waits"], 0)
+        self.assertFalse(report["rate_limit_exhausted"])
+        self.assertEqual(event.waits, [65.0])
+        self.assertEqual(len(opener.calls), 1)
+        self.assertEqual(len(report["cooldowns"]), 1)
+        self.assertFalse(report["cooldowns"][0]["waited"])
+        self.assertEqual(report["cooldowns"][0]["kind"], "rate_limit")
+
+    def test_cancel_during_batch_cooldown_sends_no_next_pass(self) -> None:
+        opener = SequenceOpener([
+            FakeResponse(200, {"HashStatus": "SignatureValid"}, success_body([2254107389]))
+            for _ in range(3)
+        ])
+        event = CancellingEvent()
+        report = client.redeem_passes(
+            token=TOKEN, keyblock=BLOCK, ua=UA, key_id=KEY_ID, reward_mix_id=2254107389,
+            passes=3, send_mode="burst", batch_size=2, batch_cooldown=65.0,
+            opener=opener, cancel_event=event,
+        )
+        self.assertFalse(report["ok"])
+        self.assertTrue(report["cancelled"])
+        self.assertEqual(report["stopped_reason"], "cancelled")
+        self.assertEqual(report["passes_completed"], 2)
+        self.assertEqual(report["requests_sent"], 2)
+        self.assertEqual(len(opener.calls), 2)
+        self.assertEqual(event.waits, [65.0])
+        self.assertEqual(len(report["cooldowns"]), 1)
+        self.assertEqual(report["cooldowns"][0]["kind"], "batch")
+        self.assertFalse(report["cooldowns"][0]["waited"])
+        self.assertEqual(report["cooldowns"][0]["completed_passes"], 2)
+
+    def test_passed_cancelled_event_stops_before_first_request(self) -> None:
+        opener = SequenceOpener([])
+        event = CancellingEvent(); event._set = True
+        report = client.redeem_passes(
+            token=TOKEN, keyblock=BLOCK, ua=UA, key_id=KEY_ID, reward_mix_id=2254107389,
+            passes=2, opener=opener, cancel_event=event,
+        )
+        self.assertFalse(report["ok"])
+        self.assertTrue(report["cancelled"])
+        self.assertEqual(report["requests_sent"], 0)
+        self.assertEqual(report["stopped_reason"], "cancelled")
+        self.assertEqual(opener.calls, [])
+
+    def test_non_429_failures_are_not_retried_even_with_full_retry_budget(self) -> None:
+        cases = [
+            (http_error(422, b'{"message":"bad"}', {"HashStatus": "SignatureInvalid"}), "not_accepted"),
+            (FakeResponse(200, {"HashStatus": "SignatureValid"}, b'{"rewards":[]}'), "no_rewards"),
+            (urllib.error.URLError("synthetic network down"), "not_accepted"),
+        ]
+        for outcome, expected_reason in cases:
+            with self.subTest(reason=expected_reason, outcome=type(outcome).__name__):
+                opener = SequenceOpener([outcome])
+                sleeps: list[float] = []
+                report = client.redeem_passes(
+                    token=TOKEN, keyblock=BLOCK, ua=UA, key_id=KEY_ID, reward_mix_id=2254107389,
+                    passes=3, send_mode="burst", batch_size=2, batch_cooldown=65.0,
+                    rate_limit_cooldown=65.0, max_rate_limit_retries=3, opener=opener, sleep=sleeps.append,
+                )
+                self.assertFalse(report["ok"])
+                self.assertEqual(report["stopped_reason"], expected_reason)
+                self.assertEqual(report["requests_sent"], 1)
+                self.assertEqual(report["requests_succeeded"], 0)
+                self.assertEqual(len(opener.calls), 1)
+                self.assertEqual(sleeps, [])
+                self.assertFalse(report["rate_limited"])
+                self.assertFalse(report["rate_limit_exhausted"])
+                self.assertEqual(report["rate_limit_waits"], 0)
+                self.assertEqual(report["cooldowns"], [])
+
+    def test_steady_mode_accepts_gui_none_burst_fields_and_reports_them_absent(self) -> None:
+        opener = SequenceOpener([FakeResponse(200, {"HashStatus": "SignatureValid"}, success_body([2254107389]))])
+        report = client.redeem_passes(
+            token=TOKEN, keyblock=BLOCK, ua=UA, key_id=KEY_ID, reward_mix_id=2254107389,
+            passes=1, send_mode="steady", batch_size=None, batch_cooldown=None, opener=opener,
+        )
+        self.assertTrue(report["ok"])
+        self.assertEqual(report["send_mode"], "steady")
+        self.assertIsNone(report["batch_size"])
+        self.assertIsNone(report["batch_cooldown_seconds"])
+        self.assertEqual(report["activity_total"], 1)
+
+    def test_invalid_send_policy_never_calls_opener(self) -> None:
+        cases = [
+            dict(send_mode="fast"), dict(send_mode=""), dict(send_mode=None),
+            dict(send_mode="burst", batch_size=0), dict(send_mode="burst", batch_size=21),
+            dict(send_mode="burst", batch_size=True), dict(send_mode="burst", batch_size=1.5),
+            dict(send_mode="burst", batch_size=None, batch_cooldown=65),
+            dict(send_mode="burst", batch_size=1, batch_cooldown=-0.1),
+            dict(send_mode="burst", batch_size=1, batch_cooldown=300.1),
+            dict(send_mode="burst", batch_size=1, batch_cooldown=float("nan")),
+            dict(send_mode="burst", batch_size=1, batch_cooldown=None),
+            dict(rate_limit_cooldown=-0.1), dict(rate_limit_cooldown=301), dict(rate_limit_cooldown=float("nan")),
+            dict(max_rate_limit_retries=-1), dict(max_rate_limit_retries=11),
+            dict(max_rate_limit_retries=True), dict(max_rate_limit_retries=1.5),
+            dict(send_mode="burst", batch_size=2, batch_cooldown=65, activities=(1, 2), reward_mix_id=None),
+        ]
+        for override in cases:
+            with self.subTest(keys=override):
+                opener = SequenceOpener([FakeResponse(200, {"HashStatus": "SignatureValid"}, success_body([2254107389]))])
+                kwargs = dict(
+                    token=TOKEN, keyblock=BLOCK, ua=UA, key_id=KEY_ID, reward_mix_id=2254107389,
+                    opener=opener, sleep=lambda _seconds: self.fail("no wait expected"),
+                )
+                kwargs.update(override)
+                with self.assertRaises(client.ClientError):
+                    client.redeem_passes(**kwargs)  # type: ignore[arg-type]
+                self.assertEqual(opener.calls, [])
 
     def test_redeem_passes_invalid_options_never_call_opener(self) -> None:
         cases = [dict(passes=0), dict(passes=21), dict(passes=True), dict(passes=1.5),
@@ -453,6 +775,77 @@ class RepeatedRedeemTests(unittest.TestCase):
                 kwargs.update(override)
                 with self.assertRaises(client.ClientError):
                     client.redeem_passes(**kwargs)
+                self.assertEqual(opener.calls, [])
+
+
+class TokenProbeTests(unittest.TestCase):
+    def test_probe_is_signed_read_only_get_without_retaining_body(self) -> None:
+        ct = 1700000000123456
+        opener = SequenceOpener([FakeResponse(200, {"HashStatus": "SignatureValid", "Content-Type": "application/json"}, b'{"private":"synthetic-body-not-retained"}')])
+        result = client.probe_token(
+            token=TOKEN, keyblock=BLOCK, ua=UA, key_id=KEY_ID, timeout=7.0, opener=opener, ct=ct,
+        )
+        self.assertEqual(result["state"], "valid")
+        self.assertEqual(result["status"], 200)
+        self.assertEqual(result["hash_status"], "SignatureValid")
+        self.assertEqual(result["path"], "/api/FriendsV2/FriendCode")
+        self.assertEqual(result["token_sha8"], client.token_sha8(TOKEN))
+        self.assertIsNone(result["network_error"])
+        self.assertTrue(result["elapsed_seconds"] >= 0)
+        self.assertEqual(len(opener.calls), 1)
+        req, timeout = opener.calls[0]
+        self.assertEqual(timeout, 7.0)
+        self.assertEqual(req.get_method(), "GET")
+        self.assertEqual(req.full_url, "https://" + client.HOST + "/api/FriendsV2/FriendCode")
+        self.assertIsNone(req.data)
+        headers = signed_headers(req)
+        self.assertEqual(headers["authorization"], "session " + TOKEN)
+        self.assertEqual(headers["ct"], str(ct))
+        self.assertEqual(headers["key_id"], KEY_ID)
+        self.assertEqual(headers["user-agent"], UA)
+        self.assertEqual(headers["x-signature"], signing.compute_signature(
+            body=b"", ct=ct, user_agent=UA, key_id=KEY_ID, keyblock=BLOCK,
+        ))
+        dumped = json.dumps(result)
+        self.assertNotIn(TOKEN, dumped)
+        self.assertNotIn("synthetic-body-not-retained", dumped)
+        self.assertNotIn("x_signature", dumped.lower())
+
+    def test_probe_status_classification_never_treats_transient_as_invalid(self) -> None:
+        cases = [
+            (FakeResponse(200, {"HashStatus": "SignatureValid"}, b"{}"), "valid", 200, None),
+            (http_error(401, b"{}", {"HashStatus": "SignatureInvalid"}), "invalid", 401, None),
+            (http_error(403, b"{}", {}), "invalid", 403, None),
+            (http_error(429, b"slow", {"Retry-After": "17", "HashStatus": "SignatureValid"}), "unknown", 429, "17"),
+            (http_error(500, b"server error", {}), "unknown", 500, None),
+            (http_error(404, b"not found", {}), "unknown", 404, None),
+            (urllib.error.URLError("synthetic network failure " + TOKEN), "unknown", None, None),
+        ]
+        for outcome, expected_state, expected_status, retry_after in cases:
+            with self.subTest(state=expected_state, outcome=type(outcome).__name__, status=expected_status):
+                opener = SequenceOpener([outcome])
+                result = client.probe_token(token=TOKEN, keyblock=BLOCK, ua=UA, key_id=KEY_ID, opener=opener, ct=1234567)
+                self.assertEqual(result["state"], expected_state)
+                self.assertEqual(result["status"], expected_status)
+                self.assertEqual(result["retry_after"], retry_after)
+                self.assertEqual(len(opener.calls), 1)
+                self.assertNotIn(TOKEN, json.dumps(result))
+        for outcome in (http_error(401, b"", {}), http_error(403, b"", {})):
+            self.assertEqual(client.probe_token(token=TOKEN, keyblock=BLOCK, ua=UA, key_id=KEY_ID, opener=SequenceOpener([outcome]))["state"], "invalid")
+        # Unexpected 2xx statuses are not treated as proof of a valid session either.
+        other = FakeResponse(204, {}, b"")
+        self.assertEqual(client.probe_token(token=TOKEN, keyblock=BLOCK, ua=UA, key_id=KEY_ID, opener=SequenceOpener([other]))["state"], "unknown")
+
+    def test_probe_validation_rejects_bad_inputs_before_network(self) -> None:
+        cases = [dict(token="not-a-token"), dict(keyblock=b"x" * 511), dict(keyblock="x" * 512),
+                 dict(timeout=0), dict(timeout=121), dict(timeout=True), dict(ua=""), dict(ua="bad\nua"), dict(key_id="bad\nid")]
+        for override in cases:
+            with self.subTest(keys=override):
+                opener = SequenceOpener([])
+                kwargs = dict(token=TOKEN, keyblock=BLOCK, ua=UA, key_id=KEY_ID, opener=opener)
+                kwargs.update(override)
+                with self.assertRaises(client.ClientError):
+                    client.probe_token(**kwargs)  # type: ignore[arg-type]
                 self.assertEqual(opener.calls, [])
 
 

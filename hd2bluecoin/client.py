@@ -25,6 +25,7 @@ from .signing import KEYBLOCK_SIZE, SigningError, compute_signature, ct_now
 
 HOST = API_HOST
 ACTIVITY_PATH = "/api/Operation/Mission/ActivityV2"
+TOKEN_PROBE_PATH = "/api/FriendsV2/FriendCode"
 
 # Legacy profile historically used by the third-party blue-coin tool and
 # verified in the author's private test-account research.
@@ -55,6 +56,10 @@ DEFAULT_REWARD_MIX_ID = SUPER_CREDITS_MIX_ID
 DEFAULT_DELAY_SECONDS = 0.75
 MAX_PASSES = 20
 DEFAULT_PASS_INTERVAL_SECONDS = 25.0
+DEFAULT_RATE_LIMIT_COOLDOWN_SECONDS = 65.0
+DEFAULT_MAX_RATE_LIMIT_RETRIES = 3
+DEFAULT_BATCH_SIZE = 8
+DEFAULT_BATCH_COOLDOWN_SECONDS = 65.0
 
 UUID_RE = re.compile(
     r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
@@ -382,6 +387,58 @@ def send_activity(
         result["error_fields"] = _safe_error_fields(decoded, redact=token)
     return result
 
+def probe_token(
+    *, token: str, keyblock: bytes, ua: str = LEGACY_UA, key_id: str = LEGACY_KEY_ID,
+    timeout: float = 20.0, opener=None, ct: int | None = None,
+) -> dict:
+    """Signed read-only GET /api/FriendsV2/FriendCode used only as a liveness probe.
+
+    A 200 means the session is usable; 401/403 means it is not usable (usually
+    superseded by a new login). Network errors or unexpected statuses are
+    reported as 'unknown', never as 'invalid'. No response body is retained.
+    """
+    _validate_headers(token=token, ua=ua, key_id=key_id)
+    if not isinstance(keyblock, (bytes, bytearray)) or len(keyblock) != KEYBLOCK_SIZE:
+        raise ClientError("keyblock must be exactly 512 bytes")
+    if not isinstance(timeout, (int, float)) or isinstance(timeout, bool) or not (0 < float(timeout) <= 120.0):
+        raise ClientError("timeout must be greater than 0 and at most 120 seconds")
+    if ct is None:
+        ct = ct_now()
+    sig = compute_signature(body=b"", ct=ct, user_agent=ua, key_id=key_id, keyblock=keyblock)
+    headers = {
+        "User-Agent": ua, "Accept-Encoding": "identity", "Authorization": "session " + token,
+        "Accept": "application/json", "ct": str(ct), "X-Signature": sig,
+        "Key_ID": key_id, "Accept-Language": "en-US", "Connection": "close",
+    }
+    req = urllib.request.Request("https://" + HOST + TOKEN_PROBE_PATH, headers=headers, method="GET")
+    if opener is None:
+        opener = _make_default_opener()
+    started = time.monotonic(); status = None; hash_status = None; network_error = None; retry_after = None
+    try:
+        with opener.open(req, timeout=timeout) as resp:
+            status = int(getattr(resp, "status", 0) or 0)
+            resp.read(4096)
+            headers_obj = resp.headers
+            hash_status = str(headers_obj.get("HashStatus") or "")[:80] or None if headers_obj is not None else None
+    except urllib.error.HTTPError as exc:
+        status = int(exc.code)
+        try:
+            exc.read(4096)
+        except Exception:
+            pass
+        if exc.headers is not None:
+            hash_status = str(exc.headers.get("HashStatus") or "")[:80] or None
+            retry_after = str(exc.headers.get("Retry-After") or "")[:80] or None
+    except Exception as exc:
+        network_error = (type(exc).__name__ + ": " + str(exc)).replace(token, "<redacted>")[:300]
+    if status == 200:
+        state = "valid"
+    elif status in (401, 403):
+        state = "invalid"
+    else:
+        state = "unknown"
+    return {"state": state, "status": status, "hash_status": hash_status, "elapsed_seconds": round(time.monotonic()-started,3), "network_error": network_error, "retry_after": retry_after, "path": TOKEN_PROBE_PATH, "token_sha8": token_sha8(token)}
+
 
 def redeem(
     *,
@@ -433,6 +490,28 @@ def redeem(
     }
 
 
+def validate_send_policy(
+    *,
+    send_mode: str = "steady",
+    batch_size: int | None = None,
+    batch_cooldown: float | None = None,
+    rate_limit_cooldown: float = DEFAULT_RATE_LIMIT_COOLDOWN_SECONDS,
+    max_rate_limit_retries: int = DEFAULT_MAX_RATE_LIMIT_RETRIES,
+) -> None:
+    """Validate the bounded retry/burst policy without touching the network."""
+    if send_mode not in ("steady", "burst"):
+        raise ClientError("send_mode must be 'steady' or 'burst'")
+    if send_mode == "burst":
+        if not isinstance(batch_size, int) or isinstance(batch_size, bool) or not (1 <= batch_size <= MAX_PASSES):
+            raise ClientError(f"batch_size must be an integer between 1 and {MAX_PASSES}")
+        if not isinstance(batch_cooldown, (int, float)) or isinstance(batch_cooldown, bool) or not (0 <= float(batch_cooldown) <= 300):
+            raise ClientError("batch_cooldown must be between 0 and 300 seconds")
+    if not isinstance(rate_limit_cooldown, (int, float)) or isinstance(rate_limit_cooldown, bool) or not (0 <= float(rate_limit_cooldown) <= 300):
+        raise ClientError("rate_limit_cooldown must be between 0 and 300 seconds")
+    if not isinstance(max_rate_limit_retries, int) or isinstance(max_rate_limit_retries, bool) or not (0 <= max_rate_limit_retries <= 10):
+        raise ClientError("max_rate_limit_retries must be an integer between 0 and 10")
+
+
 def redeem_passes(
     *,
     token: str,
@@ -445,22 +524,24 @@ def redeem_passes(
     passes: int = 1,
     pass_interval: float = DEFAULT_PASS_INTERVAL_SECONDS,
     reward_mix_id: int | None = None,
+    send_mode: str = "steady",
+    batch_size: int = DEFAULT_BATCH_SIZE,
+    batch_cooldown: float = DEFAULT_BATCH_COOLDOWN_SECONDS,
+    rate_limit_cooldown: float = DEFAULT_RATE_LIMIT_COOLDOWN_SECONDS,
+    max_rate_limit_retries: int = DEFAULT_MAX_RATE_LIMIT_RETRIES,
     opener=None,
     sleep=time.sleep,
     cancel_event=None,
+    progress=None,
 ) -> dict:
-    """Run an explicitly requested, bounded number of sequential passes.
+    """Run a bounded sequential send with recoverable HTTP 429 handling.
 
-    Product callers pass ``reward_mix_id``; each pass then sends exactly one
-    signed POST for the selected reward's activity.  ``2398121714`` and
-    ``1276729503`` are aliases for the same medals activity (the server returns
-    both counters together).  The lower-level ``activities`` tuple remains for
-    tests/custom callers; when both are supplied they must agree.  The same
-    session token is reused for every pass; every request gets fresh random
-    fields and a fresh signature.  A failed/empty-reward/HTTP 429 request
-    stops the whole run immediately and is never retried.  Cancellation is
-    cooperative: it prevents a new pass and can interrupt the cooldown, but
-    lets an in-flight pass finish.
+    ``steady`` keeps one pass spaced by ``pass_interval``. ``burst`` sends up
+    to ``batch_size`` single-activity passes back-to-back, then waits
+    ``batch_cooldown`` before the next batch. HTTP 429 is a recoverable rate
+    limit: wait ``rate_limit_cooldown`` and retry the same pending pass with
+    fresh random fields/signature, up to ``max_rate_limit_retries`` waits per
+    run. All other failures remain fail-closed and are never retried.
     """
     if reward_mix_id is not None:
         selected_activity = activity_for_reward_mix(reward_mix_id)
@@ -468,71 +549,92 @@ def redeem_passes(
             raise ClientError("activities conflicts with reward_mix_id; supply only reward_mix_id")
         activities = (selected_activity,)
     elif activities is None:
-        # Backward-compatible low-level default; the CLI and GUI always pass
-        # reward_mix_id and therefore send one request per pass.
         activities = KNOWN_ACTIVITIES
     else:
         activities = tuple(activities)
-    validate_run_inputs(
-        token=token, ua=ua, key_id=key_id, keyblock=keyblock,
-        activities=activities, timeout=timeout, delay=delay,
-        passes=passes, pass_interval=pass_interval,
+    validate_run_inputs(token=token, ua=ua, key_id=key_id, keyblock=keyblock, activities=activities, timeout=timeout, delay=delay, passes=passes, pass_interval=pass_interval)
+    validate_send_policy(
+        send_mode=send_mode, batch_size=batch_size, batch_cooldown=batch_cooldown,
+        rate_limit_cooldown=rate_limit_cooldown, max_rate_limit_retries=max_rate_limit_retries,
     )
+    if send_mode == "burst" and len(activities) != 1:
+        raise ClientError("burst mode supports exactly one selected activity per pass")
     if opener is None:
         opener = _make_default_opener()
+    def emit(event: str, **fields) -> None:
+        if progress is not None:
+            try: progress({"event": event, **fields})
+            except Exception: pass
+    def wait_for(seconds: float) -> bool:
+        if seconds <= 0: return False
+        if cancel_event is not None: return bool(cancel_event.wait(float(seconds)))
+        sleep(seconds); return False
     results: list[dict] = []
-    completed = 0
-    stopped_reason: str | None = None
-    cancelled = False
+    cooldown_events: list[dict] = []
+    completed = 0; stopped_reason = None; cancelled = False; rate_limit_waits = 0
     for pass_index in range(1, passes + 1):
         if cancel_event is not None and cancel_event.is_set():
-            cancelled = True
-            stopped_reason = "cancelled"
-            break
-        report = redeem(
-            token=token, keyblock=keyblock, ua=ua, key_id=key_id,
-            activities=activities, timeout=timeout, delay=delay,
-            opener=opener, sleep=sleep,
-        )
-        for item in report["activities"]:
-            tagged = dict(item)
-            tagged["pass_index"] = pass_index
-            results.append(tagged)
-        if not report["ok"]:
-            stopped_reason = report.get("stopped_reason") or "not_accepted"
-            break
+            cancelled = True; stopped_reason = "cancelled"; break
+        pass_failed = False
+        for activity_index, activity_id in enumerate(activities):
+            attempt = 0
+            while True:
+                if cancel_event is not None and cancel_event.is_set():
+                    cancelled = True; stopped_reason = "cancelled"; pass_failed = True; break
+                attempt += 1
+                result = send_activity(token=token, ua=ua, key_id=key_id, keyblock=keyblock, activity_id=activity_id, timeout=timeout, opener=opener)
+                tagged = dict(result); tagged["pass_index"] = pass_index; tagged["attempt"] = attempt
+                results.append(tagged)
+                emit("request", pass_index=pass_index, activity_id=activity_id, attempt=attempt, status=tagged.get("status"), rewarded=bool(tagged.get("rewarded")))
+                if result.get("status") == 429:
+                    if rate_limit_waits >= max_rate_limit_retries:
+                        stopped_reason = "rate_limited"; pass_failed = True; break
+                    event = {"kind": "rate_limit", "pass_index": pass_index, "activity_id": activity_id, "attempt": attempt, "waited_seconds": float(rate_limit_cooldown), "waited": False}
+                    cooldown_events.append(event)
+                    emit("cooldown", **event)
+                    if wait_for(float(rate_limit_cooldown)):
+                        cancelled = True; stopped_reason = "cancelled"; pass_failed = True; break
+                    event["waited"] = True; rate_limit_waits += 1
+                    emit("resume", kind="rate_limit", pass_index=pass_index, activity_id=activity_id, attempt=attempt+1)
+                    continue
+                if not result.get("accepted"):
+                    stopped_reason = "not_accepted"; pass_failed = True; break
+                if not result.get("rewarded"):
+                    stopped_reason = "no_rewards"; pass_failed = True; break
+                break
+            if pass_failed: break
+            if activity_index < len(activities) - 1 and delay:
+                if wait_for(float(delay)): cancelled = True; stopped_reason = "cancelled"; pass_failed = True; break
+        if pass_failed: break
         completed += 1
+        emit("pass_done", pass_index=pass_index, passes_completed=completed)
         if pass_index < passes:
-            if cancel_event is not None:
-                if cancel_event.wait(float(pass_interval)):
-                    cancelled = True
-                    stopped_reason = "cancelled"
-                    break
+            if send_mode == "burst":
+                if completed % batch_size == 0:
+                    event = {"kind": "batch", "completed_passes": completed, "next_pass_index": pass_index+1, "waited_seconds": float(batch_cooldown), "waited": False}
+                    cooldown_events.append(event); emit("cooldown", **event)
+                    if wait_for(float(batch_cooldown)):
+                        cancelled = True; stopped_reason = "cancelled"; break
+                    event["waited"] = True; emit("resume", kind="batch", next_pass_index=pass_index+1)
             elif pass_interval:
-                sleep(pass_interval)
-    rate_limited = any(item.get("status") == 429 for item in results)
-    ok = (
-        completed == passes and stopped_reason is None
-        and len(results) == len(activities) * passes
-        and all(item.get("rewarded") for item in results)
-    )
+                if wait_for(float(pass_interval)):
+                    cancelled = True; stopped_reason = "cancelled"; break
+    successes = [item for item in results if item.get("rewarded")]
+    rate_limit_events = [item for item in results if item.get("status") == 429]
+    rate_limited = bool(rate_limit_events)
+    ok = completed == passes and stopped_reason is None and len(successes) == len(activities) * passes
     return {
-        "ok": ok,
-        "host": HOST,
-        "path": ACTIVITY_PATH,
-        "method": "POST",
+        "ok": ok, "host": HOST, "path": ACTIVITY_PATH, "method": "POST",
         "token_masked": f"<session UUID, 36 chars, sha8={token_sha8(token)}>",
-        "key_id": key_id,
-        "ua_sha256": hashlib.sha256(ua.encode("latin-1")).hexdigest(),
-        "keyblock_bytes": len(keyblock),
-        "activity_total": len(activities) * passes,
-        "requests_sent": len(results),
-        "activities": results,
-        "stopped_reason": stopped_reason,
-        "passes_requested": passes,
-        "passes_completed": completed,
-        "pass_interval_seconds": float(pass_interval),
-        "reward_mix_id": reward_mix_id,
-        "rate_limited": rate_limited,
-        "cancelled": cancelled,
+        "key_id": key_id, "ua_sha256": hashlib.sha256(ua.encode("latin-1")).hexdigest(),
+        "keyblock_bytes": len(keyblock), "activity_total": len(activities) * passes,
+        "requests_sent": len(results), "requests_succeeded": len(successes), "activities": results,
+        "stopped_reason": stopped_reason, "passes_requested": passes, "passes_completed": completed,
+        "pass_interval_seconds": float(pass_interval), "reward_mix_id": reward_mix_id,
+        "rate_limited": rate_limited, "rate_limit_exhausted": stopped_reason == "rate_limited",
+        "rate_limit_cooldown_seconds": float(rate_limit_cooldown), "rate_limit_waits": rate_limit_waits,
+        "max_rate_limit_retries": max_rate_limit_retries, "rate_limit_events": len(rate_limit_events),
+        "send_mode": send_mode, "batch_size": int(batch_size) if send_mode == "burst" else None,
+        "batch_cooldown_seconds": float(batch_cooldown) if send_mode == "burst" else None,
+        "cooldowns": cooldown_events, "cancelled": cancelled,
     }

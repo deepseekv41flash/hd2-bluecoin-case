@@ -31,12 +31,17 @@ def sample_report(mix_id: int = client.DEFAULT_REWARD_MIX_ID) -> dict:
         "path": "/api/Operation/Mission/ActivityV2", "method": "POST",
         "token_masked": "<session UUID, 36 chars, sha8=deadbeef>",
         "key_id": "t8w6", "ua_sha256": "ua-hash", "keyblock_bytes": 512,
-        "activity_total": 1, "requests_sent": 1, "stopped_reason": None,
+        "activity_total": 1, "requests_sent": 1, "requests_succeeded": 1, "stopped_reason": None,
         "passes_requested": 1, "passes_completed": 1,
         "pass_interval_seconds": client.DEFAULT_PASS_INTERVAL_SECONDS,
-        "reward_mix_id": mix_id, "rate_limited": False, "cancelled": False,
+        "reward_mix_id": mix_id, "rate_limited": False, "rate_limit_exhausted": False,
+        "rate_limit_events": 0, "rate_limit_waits": 0,
+        "rate_limit_cooldown_seconds": client.DEFAULT_RATE_LIMIT_COOLDOWN_SECONDS,
+        "max_rate_limit_retries": client.DEFAULT_MAX_RATE_LIMIT_RETRIES,
+        "send_mode": "steady", "batch_size": None, "batch_cooldown_seconds": None,
+        "cooldowns": [], "cancelled": False,
         "activities": [{
-            "activity_id": activity_id, "pass_index": 1,
+            "activity_id": activity_id, "pass_index": 1, "attempt": 1,
             "status": 200, "hash_status": "SignatureValid",
             "accepted": True, "rewarded": True, "rewards": rewards,
             "ct": 1700000000000000, "x_signature": "sig-secret",
@@ -50,16 +55,19 @@ def sample_report(mix_id: int = client.DEFAULT_REWARD_MIX_ID) -> dict:
 def sample_repeat_report(mix_id: int = client.REQUISITION_MIX_ID) -> dict:
     report = sample_report(mix_id)
     first = report["activities"][0]
-    limited = {
-        **first, "pass_index": 2, "status": 429,
+    limited = [{
+        **first, "pass_index": 2, "attempt": attempt, "status": 429,
         "accepted": False, "rewarded": False, "rewards": [],
         "hash_status": None, "retry_after": "12",
-    }
+    } for attempt in range(1, 5)]
     report.update({
-        "ok": False, "activity_total": 2, "requests_sent": 2,
-        "stopped_reason": "not_accepted", "passes_requested": 2,
+        "ok": False, "activity_total": 2, "requests_sent": 5, "requests_succeeded": 1,
+        "stopped_reason": "rate_limited", "passes_requested": 2,
         "passes_completed": 1, "pass_interval_seconds": 1.5,
-        "rate_limited": True, "cancelled": False, "activities": [first, limited],
+        "rate_limited": True, "rate_limit_exhausted": True, "cancelled": False,
+        "rate_limit_events": 4, "rate_limit_waits": 3, "max_rate_limit_retries": 3,
+        "cooldowns": [{"kind": "rate_limit", "pass_index": 2, "attempt": n, "waited": True} for n in range(1, 4)],
+        "activities": [first, *limited],
     })
     return report
 
@@ -113,6 +121,19 @@ class FakeBackend:
     def redeem_passes(self, **kwargs):
         self.redeem_calls.append(kwargs)
         return self.report
+
+
+def widget_texts(widget) -> list[str]:
+    texts: list[str] = []
+    for child in widget.winfo_children():
+        try:
+            text = child.cget("text")
+        except Exception:
+            text = ""
+        if text:
+            texts.append(str(text))
+        texts.extend(widget_texts(child))
+    return texts
 
 
 class GuiFlowTests(unittest.TestCase):
@@ -217,6 +238,11 @@ class GuiFlowTests(unittest.TestCase):
         self.assertEqual(call["passes"], 1)
         self.assertEqual(call["pass_interval"], gui.DEFAULT_PASS_INTERVAL_SECONDS)
         self.assertEqual(call["reward_mix_id"], client.DEFAULT_REWARD_MIX_ID)
+        self.assertEqual(call["send_mode"], "steady")
+        self.assertIsNone(call["batch_size"])
+        self.assertEqual(call["batch_cooldown"], client.DEFAULT_BATCH_COOLDOWN_SECONDS)
+        self.assertEqual(call["rate_limit_cooldown"], client.DEFAULT_RATE_LIMIT_COOLDOWN_SECONDS)
+        self.assertEqual(call["max_rate_limit_retries"], client.DEFAULT_MAX_RATE_LIMIT_RETRIES)
         self.assertNotIn("activities", call)
         self.assertIsInstance(call["cancel_event"], threading.Event)
         self.assertEqual(app.report["requests_sent"], 1)
@@ -364,20 +390,32 @@ class GuiFlowTests(unittest.TestCase):
         self.assertEqual(call["reward_mix_id"], client.REQUISITION_MIX_ID)
         self.assertNotIn("activities", call)
         self.assertIn("429", app.status_title.cget("text"))
+        self.assertIn("次数已用尽", app.status_title.cget("text"))
         tree = app._body_refs["result_tree"]
         values = [tree.item(item_id, "values") for item_id in tree.get_children()]
-        self.assertEqual(len(values), 2)
+        self.assertEqual(len(values), 5)
         self.assertEqual(values[0][0], "1")
         self.assertIn("3608481516 × 100", values[0][6])
-        self.assertEqual(values[1][0], "2")
-        self.assertEqual(values[1][3], "429")
-        self.assertEqual(values[1][5], "未接受")
-        self.assertIn("HTTP 429", gm.describe_stopped_reason(app.report or {}))
+        for row in values[1:]:
+            self.assertEqual(row[0], "2")
+            self.assertEqual(row[3], "429")
+            self.assertEqual(row[5], "未接受")
+        self.assertIn("429自动等待重试次数已用尽", app.status_title.cget("text"))
+        self.assertIn("实际HTTP尝试 5 条（含429），其中成功 1 条；等待 3 次后仍限流", app.status_detail.cget("text"))
+        summary = gm.describe_stopped_reason(app.report or {})
+        self.assertIn("HTTP 429", summary)
+        self.assertIn("完成自动等待重试 3 次", summary)
+        self.assertNotIn("没有重试", summary)
         snapshot = app._diagnostics_snapshot()
         dumped = json.dumps(snapshot, ensure_ascii=False)
         self.assertNotIn(TOKEN, dumped)
         self.assertNotIn("sig-secret", dumped)
         self.assertTrue(snapshot["report"]["rate_limited"])
+        self.assertTrue(snapshot["report"]["rate_limit_exhausted"])
+        self.assertEqual(snapshot["report"]["rate_limit_events"], 4)
+        self.assertEqual(snapshot["report"]["rate_limit_waits"], 3)
+        self.assertEqual(snapshot["report"]["requests_succeeded"], 1)
+        self.assertEqual([item["attempt"] for item in snapshot["report"]["activities"]], [1, 1, 2, 3, 4])
         self.assertEqual(snapshot["report"]["passes_completed"], 1)
         self.assertEqual(snapshot["report"]["reward_mix_id"], client.REQUISITION_MIX_ID)
         app._reset_to_start()
@@ -486,6 +524,247 @@ class GuiFlowTests(unittest.TestCase):
         self.assertEqual(str(app._body_refs["stop_send_btn"].cget("state")), "disabled")
         app.busy = False
         app.active_kind = None
+
+    def test_burst_confirm_uses_batch_controls_and_passes_all_policy_kwargs(self) -> None:
+        app = self.app
+        app._start_capture()
+        self._pump(lambda: app.phase == "preview" and not app.busy)
+        self.backend.report = sample_report()
+        app.send_mode_var.set(dict(gui.SEND_MODE_OPTIONS)["burst"])
+        app.passes_var.set("5")
+        app.batch_size_var.set("2")
+        app.batch_cooldown_var.set("60")
+        app.pass_interval_var.set("7")
+        with mock.patch.object(gui.messagebox, "askyesno", return_value=True) as ask:
+            app._confirm_and_send()
+        ask.assert_called_once()
+        title = ask.call_args.kwargs.get("title", "")
+        message = ask.call_args.kwargs.get("message", "")
+        self.assertIn("确认短间隔连发 5 轮", title)
+        self.assertIn("每批最多 2 条", message)
+        self.assertIn("批后冷却 60 秒", message)
+        self.assertIn("最多 3 次等待/次运行", message)
+        self.assertIn("不会同时发送另外两个活动", message)
+        self._pump(lambda: app.phase == "result" and not app.busy)
+        self.assertEqual(len(self.backend.redeem_calls), 1)
+        call = self.backend.redeem_calls[0]
+        self.assertEqual(call["token"], TOKEN)
+        self.assertEqual((call["passes"], call["send_mode"], call["batch_size"]), (5, "burst", 2))
+        self.assertEqual((call["batch_cooldown"], call["pass_interval"]), (60.0, 7.0))
+        self.assertEqual((call["rate_limit_cooldown"], call["max_rate_limit_retries"]), (65.0, 3))
+        self.assertEqual(call["reward_mix_id"], client.DEFAULT_REWARD_MIX_ID)
+        self.assertIsInstance(call["cancel_event"], threading.Event)
+        self.assertTrue(callable(call["progress"]))
+        self.assertEqual(app.send_mode, "burst")
+        self.assertEqual((app.send_batch_size, app.send_batch_cooldown), (2, 60.0))
+        diag = "\n".join(app.diag_lines)
+        self.assertIn("mode=burst, pass_interval=7s, batch_size=2, batch_cooldown=60.0", diag)
+        self.assertNotIn(TOKEN, diag)
+        app._reset_to_start()
+        self.assertEqual(app.send_mode_var.get(), dict(gui.SEND_MODE_OPTIONS)["steady"])
+        self.assertEqual(app.batch_size_var.get(), str(gui.DEFAULT_BATCH_SIZE))
+        self.assertEqual(app.batch_cooldown_var.get(), f"{gui.DEFAULT_BATCH_COOLDOWN_SECONDS:g}")
+        self.assertEqual(app.passes_var.get(), "1")
+        self.assertEqual(app.send_mode, "steady")
+        self.assertIsNone(app.send_batch_size)
+
+    def test_invalid_burst_controls_block_confirmation_without_network(self) -> None:
+        app = self.app
+        app.token = TOKEN; app.keyblock = BLOCK; app.phase = "preview"
+        app._render()
+        app.send_mode_var.set(dict(gui.SEND_MODE_OPTIONS)["burst"])
+        cases = [("batch_size", "0"), ("batch_size", "21"), ("batch_cooldown", "-1"),
+                 ("batch_cooldown", "301"), ("batch_cooldown", "nan"), ("batch_cooldown", "x")]
+        for variable, value in cases:
+            with self.subTest(variable=variable, value=value):
+                getattr(app, variable + "_var").set(value)
+                with mock.patch.object(gui.messagebox, "showwarning") as warn, \
+                     mock.patch.object(gui.messagebox, "askyesno") as ask:
+                    app._confirm_and_send()
+                warn.assert_called_once()
+                ask.assert_not_called()
+                self.assertEqual(self.backend.redeem_calls, [])
+                self.assertEqual(app.phase, "preview")
+                self.assertNotIn(TOKEN, "\n".join(app.diag_lines))
+
+    def test_single_pass_has_stop_button_and_live_429_or_batch_events_update_status(self) -> None:
+        app = self.app
+        app.token = TOKEN; app.keyblock = BLOCK; app.phase = "preview"
+        app.passes_var.set("1"); app._render()
+        app.send_passes_requested = 1
+        app.send_reward_mix_id = client.DEFAULT_REWARD_MIX_ID
+        app.send_cancel_event = threading.Event()
+        app.active_kind = "send"; app.busy = True; app.phase = "sending"; app._render()
+        self.assertIn("stop_send_btn", app._body_refs)
+        self.assertEqual(str(app._body_refs["stop_send_btn"].cget("state")), "normal")
+        texts = "\n".join(widget_texts(app.body))
+        self.assertNotIn("遇到首个失败、空奖励或 HTTP 429 会立即停止", texts)
+        app._on_send_event({"event": "cooldown", "kind": "rate_limit", "pass_index": 1, "attempt": 1, "waited_seconds": 65.0})
+        self.assertIn("HTTP 429", app.status_title.cget("text"))
+        self.assertIn("冷却 65 秒后重试第 1 轮", app.status_title.cget("text"))
+        self.assertIn("可恢复限流", app.status_detail.cget("text"))
+        self.assertIn("停止后续轮次", app.status_detail.cget("text"))
+        app._on_send_event({"event": "resume", "kind": "rate_limit", "pass_index": 1, "attempt": 2})
+        self.assertIn("冷却结束", app.status_title.cget("text"))
+        app._on_send_event({"event": "pass_done", "pass_index": 1, "passes_completed": 1})
+        self.assertIn("已完成 1/1 轮", app.status_title.cget("text"))
+        app._on_send_event({"event": "cooldown", "kind": "batch", "completed_passes": 2, "next_pass_index": 3, "waited_seconds": 65.0})
+        self.assertIn("已完成一批", app.status_title.cget("text"))
+        self.assertIn("长冷却 65 秒", app.status_title.cget("text"))
+        self.assertIn("下一轮 3", app.status_detail.cget("text"))
+        diag = "\n".join(app.diag_lines)
+        self.assertIn("[send] cooldown kind=rate_limit waited_seconds=65 pass=1", diag)
+        self.assertIn("[send] cooldown kind=batch waited_seconds=65 pass=3", diag)
+        self.assertNotIn(TOKEN, diag)
+        app._cancel_sending()
+        self.assertTrue(app.send_cancel_event.is_set())
+        self.assertIn("正在停止后续轮次", app.status_title.cget("text"))
+        self.assertEqual(str(app._body_refs["stop_send_btn"].cget("state")), "disabled")
+        app._on_send_event("not-a-dict")
+        app._on_send_event({"event": "unknown"})
+        app.busy = False; app.active_kind = None; app.send_cancel_event = None
+
+    def test_single_pass_stop_button_can_cancel_a_pending_cooldown_event(self) -> None:
+        app = self.app
+        app.token = TOKEN; app.keyblock = BLOCK; app.phase = "preview"
+        app.passes_var.set("1"); app._render()
+        app.send_passes_requested = 1; app.send_reward_mix_id = client.DEFAULT_REWARD_MIX_ID
+        original = threading.Event(); app.send_cancel_event = original
+        app.active_kind = "send"; app.busy = True; app.phase = "sending"; app._render()
+        button = app._body_refs["stop_send_btn"]
+        self.assertEqual(str(button.cget("state")), "normal")
+        app._cancel_sending()
+        self.assertTrue(original.is_set())
+        self.busy = False; app.active_kind = None; app.send_cancel_event = None
+
+    def test_gui_opt_in_capture_saves_encrypted_vault_and_reset_unchecks_it(self) -> None:
+        app = self.app
+        self.assertFalse(app.save_token_var.get())
+        with mock.patch.object(gui.token_store, "save_token") as save:
+            app.save_token_var.set(True)
+            app._start_capture()
+            self._pump(lambda: app.phase == "preview" and not app.busy)
+        save.assert_called_once_with(TOKEN)
+        self.assertTrue(app.vault_saved_for_session)
+        self.assertIn("DPAPI 加密副本", app.system_status.detail)
+        self.assertNotIn("只保存在进程内存", app.system_status.detail)
+        diag = "\n".join(app.diag_lines)
+        self.assertIn("[vault] token saved with Windows DPAPI current-user encryption", diag)
+        self.assertNotIn(TOKEN, diag)
+        snapshot = json.dumps(app._diagnostics_snapshot(), ensure_ascii=False)
+        self.assertNotIn(TOKEN, snapshot)
+        self.assertNotIn("token_encrypted", snapshot)
+        app._reset_to_start()
+        self.assertFalse(app.save_token_var.get())
+        self.assertFalse(app.vault_saved_for_session)
+
+    def test_gui_opt_in_vault_failure_keeps_session_and_warns_without_secret(self) -> None:
+        app = self.app
+        with mock.patch.object(gui.token_store, "save_token", side_effect=gui.token_store.TokenStoreError("could not write the encrypted token vault")):
+            app.save_token_var.set(True)
+            app._start_capture()
+            self._pump(lambda: app.phase == "preview" and not app.busy)
+        self.assertEqual(app.token, TOKEN)
+        self.assertFalse(app.vault_saved_for_session)
+        self.assertIn("未能写入加密保险库", app.info_message or "")
+        self.assertIn("只保存在进程内存", app.system_status.detail)
+        diag = "\n".join(app.diag_lines)
+        self.assertIn("[vault] encrypted save failed: could not write the encrypted token vault", diag)
+        self.assertNotIn(TOKEN, diag + app.info_message)
+        self.assertEqual(self.backend.redeem_calls, [])
+
+    def test_saved_token_button_only_when_vault_exists(self) -> None:
+        app = self.app
+        with mock.patch.object(gui.token_store, "vault_metadata", return_value={"exists": False}):
+            app._render()
+            texts = widget_texts(app.body)
+        self.assertNotIn("复用已保存 token（先探活）", texts)
+        meta = {"exists": True, "readable": True, "token_sha8": gui.token_sha8(TOKEN), "saved_utc": "2026-12-30T00:00:00+00:00"}
+        with mock.patch.object(gui.token_store, "vault_metadata", return_value=meta):
+            app._render()
+            texts = widget_texts(app.body)
+        self.assertIn("复用已保存 token（先探活）", texts)
+        self.assertIn("加密保存 token 到本地", "\n".join(texts))
+        self.assertIn("已保存 token：", "\n".join(texts))
+
+    def test_saved_token_reuse_probes_in_worker_then_previews_without_sending(self) -> None:
+        app = self.app
+        meta = {"exists": True, "readable": True, "token_sha8": gui.token_sha8(TOKEN), "saved_utc": "2026-12-30T00:00:00+00:00"}
+        probe_result = {"state": "valid", "status": 200, "hash_status": "SignatureValid",
+                        "elapsed_seconds": 0.1, "network_error": None, "retry_after": None,
+                        "path": client.TOKEN_PROBE_PATH, "token_sha8": gui.token_sha8(TOKEN)}
+        with mock.patch.object(gui.token_store, "vault_metadata", return_value=meta), \
+             mock.patch.object(gui.token_store, "load_token", return_value=TOKEN) as load, \
+             mock.patch.object(gui, "probe_token", return_value=probe_result) as probe:
+            app._render()
+            self.assertIn("复用已保存 token（先探活）", widget_texts(app.body))
+            app._reuse_saved_token()
+            self._pump(lambda: app.phase == "preview" and not app.busy)
+            load.assert_called_once_with()
+            probe.assert_called_once_with(token=TOKEN, keyblock=BLOCK, timeout=gui.REQUEST_TIMEOUT)
+            self.assertEqual(self.backend.preview_calls, [None])
+            self.assertEqual(self.backend.capture_calls, [])
+            self.assertEqual(self.backend.redeem_calls, [])
+            self.assertEqual(app.token, TOKEN)
+            self.assertEqual(app.token_sha8, gui.token_sha8(TOKEN))
+            self.assertEqual(app.keyblock, BLOCK)
+            self.assertEqual(app.capture_outcome["source"], "vault")
+            self.assertEqual(app.capture_outcome["probe_state"], "valid")
+            self.assertIn("预演已就绪", app.status_title.cget("text"))
+            diag = "\n".join(app.diag_lines)
+            self.assertIn("[vault] saved token probe valid; signing material loaded; no reward request sent", diag)
+            self.assertNotIn(TOKEN, diag)
+            self.backend.report = sample_report()
+            with mock.patch.object(gui.messagebox, "askyesno", return_value=True) as ask:
+                app._confirm_and_send()
+            self._pump(lambda: app.phase == "result" and not app.busy)
+            ask.assert_called_once()
+            self.assertEqual(len(self.backend.redeem_calls), 1)
+            self.assertEqual(self.backend.redeem_calls[0]["token"], TOKEN)
+            self.assertEqual(probe.call_count, 1)
+
+    def test_saved_token_invalid_or_unknown_returns_to_start_without_reward_send(self) -> None:
+        app = self.app
+        cases = [("invalid", 401, "已失效", "不要再用它发送"), ("unknown", 429, "暂时无法确认", "不等于失效"),
+                 ("unknown", None, "暂时无法确认", "不等于失效")]
+        for state, status, needle1, needle2 in cases:
+            with self.subTest(state=state, status=status):
+                probe_result = {"state": state, "status": status, "hash_status": None, "elapsed_seconds": 0.1,
+                                "network_error": None, "retry_after": None, "path": client.TOKEN_PROBE_PATH,
+                                "token_sha8": gui.token_sha8(TOKEN)}
+                with mock.patch.object(gui.token_store, "load_token", return_value=TOKEN) as load, \
+                     mock.patch.object(gui, "probe_token", return_value=probe_result) as probe:
+                    app._reuse_saved_token()
+                    self._pump(lambda: not app.busy and app.info_message is not None)
+                load.assert_called_once_with()
+                probe.assert_called_once()
+                self.assertEqual(app.phase, "start")
+                self.assertIsNone(app.token)
+                self.assertIsNone(app.keyblock)
+                self.assertIn(needle1, app.info_message or "")
+                self.assertIn(needle2, app.info_message or "")
+                self.assertEqual(self.backend.redeem_calls, [])
+                self.assertEqual(self.backend.capture_calls, [])
+                diag = "\n".join(app.diag_lines)
+                self.assertIn(f"probe state={state} status={status}", diag)
+                self.assertNotIn(TOKEN, diag + (app.info_message or ""))
+
+    def test_saved_token_load_failure_shows_generic_error_and_never_probes_or_sends(self) -> None:
+        app = self.app
+        with mock.patch.object(gui.token_store, "load_token", side_effect=gui.token_store.TokenStoreError("cannot decrypt synthetic-secret")) as load, \
+             mock.patch.object(gui, "probe_token", side_effect=AssertionError("must not probe")) as probe:
+            app._reuse_saved_token()
+            self._pump(lambda: not app.busy and app.info_message is not None)
+        load.assert_called_once_with()
+        probe.assert_not_called()
+        self.assertEqual(app.phase, "start")
+        self.assertIsNone(app.token)
+        self.assertIn("无法复用已保存的 token", app.info_message or "")
+        self.assertNotIn("synthetic-secret", (app.info_message or "") + "\n".join(app.diag_lines))
+        self.assertIn("[vault] reuse failed: TokenStoreError", "\n".join(app.diag_lines))
+        self.assertEqual(self.backend.redeem_calls, [])
+        self.assertEqual(self.backend.capture_calls, [])
+        self.assertEqual(self.backend.preview_calls, [])
 
 
 if __name__ == "__main__":

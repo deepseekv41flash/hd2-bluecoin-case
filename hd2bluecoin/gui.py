@@ -4,7 +4,8 @@ The GUI is intentionally a coordinator over the existing CLI core: capture
 (with progress + cooperative cancel), in-memory dry-run preview, one explicit
 confirmation before a single redeem pass, per-activity results, always-visible
 cleanup and a sanitized diagnostics export.  The session token is never
-written to disk, displayed, logged or put on a command line by this module.
+displayed or logged; it is written to disk only when the user explicitly opts
+into the per-user Windows DPAPI-encrypted local vault.
 """
 
 from __future__ import annotations
@@ -25,10 +26,13 @@ from .capture import (
 )
 from .client import (
     DEFAULT_DELAY_SECONDS, DEFAULT_PASS_INTERVAL_SECONDS, DEFAULT_REWARD_MIX_ID,
+    DEFAULT_RATE_LIMIT_COOLDOWN_SECONDS, DEFAULT_MAX_RATE_LIMIT_RETRIES,
+    DEFAULT_BATCH_SIZE, DEFAULT_BATCH_COOLDOWN_SECONDS,
     LEGACY_KEY_ID, LEGACY_UA, MAX_PASSES, MEDALS_AVAILABLE_MIX_ID, MEDALS_TOTAL_MIX_ID,
     REQUISITION_MIX_ID, SUPER_CREDITS_MIX_ID, activity_for_reward_mix, redeem_passes,
-    validate_run_inputs,
+    probe_token, validate_run_inputs,
 )
+from . import token_store
 
 CAPTURE_TIMEOUT = 180.0
 REQUEST_TIMEOUT = 20.0
@@ -56,6 +60,11 @@ REWARD_OPTIONS = (
 )
 REWARD_LABELS: dict[int, str] = dict(REWARD_OPTIONS)
 DEFAULT_REWARD_LABEL = REWARD_LABELS[DEFAULT_REWARD_MIX_ID]
+SEND_MODE_OPTIONS = (
+    ("steady", "稳妥间隔：每轮一条，按轮间冷却"),
+    ("burst", "短间隔连发后长等待：小批快发 + 长冷却"),
+)
+DEFAULT_SEND_MODE = "steady"
 TOKEN_CAPTURED_CLOSE_HINT = "token已获取，现在可以关闭游戏，但是重新登录需要重新获取token"
 
 
@@ -120,6 +129,16 @@ class BlueCoinApp:
             master=root, value=f"{DEFAULT_PASS_INTERVAL_SECONDS:g}"
         )
         self.reward_choice_var = tk.StringVar(master=root, value=DEFAULT_REWARD_LABEL)
+        self.send_mode_var = tk.StringVar(master=root, value=SEND_MODE_OPTIONS[0][1])
+        self.batch_size_var = tk.StringVar(master=root, value=str(DEFAULT_BATCH_SIZE))
+        self.batch_cooldown_var = tk.StringVar(master=root, value=f"{DEFAULT_BATCH_COOLDOWN_SECONDS:g}")
+        self.save_token_var = tk.BooleanVar(master=root, value=False)
+        self.send_mode: str = DEFAULT_SEND_MODE
+        self.send_batch_size: int | None = None
+        self.send_batch_cooldown: float | None = None
+        self.vault_saved_for_session = False
+        self.send_live_title: str = ""
+        self.send_live_detail: str = ""
         self.send_passes_requested: int | None = None
         self.send_reward_mix_id: int | None = None
         self.send_cancel_event: threading.Event | None = None
@@ -377,47 +396,41 @@ class BlueCoinApp:
             passes = self.send_passes_requested or 1
             mix_id = self.send_reward_mix_id
             reward_note = f"每轮仅发送所选 mixId {mix_id} 对应的一条请求" if mix_id is not None else "每轮仅发送所选奖励的一条请求"
-            if passes > 1:
-                self._set_status(
-                    f"正在连续发送：最多 {passes} 轮 / {passes} 条…",
-                    f"{reward_note}；同一会话复用，每轮成功后按设定冷却再继续。"
-                    "任何失败、空奖励或 HTTP 429 会立即停止；不重试、不并发。可点“停止后续轮次”。",
-                    COLORS["accent"],
-                )
+            if self.send_live_title:
+                self._set_status(self.send_live_title, self.send_live_detail, COLORS["accent"])
+            elif passes > 1:
+                self._set_status(f"正在发送：计划 {passes} 轮 / {passes} 条…", f"{reward_note}；同一会话复用，按所选模式继续。HTTP429会冷却后有界重试，其他失败/空奖励立即停止；不并发。可点“停止后续轮次”。", COLORS["accent"])
             else:
-                self._set_status(
-                    "正在发送一次（仅 1 条）…",
-                    f"{reward_note}；不重试、不循环、不并发。请等待结果，不要关闭窗口。",
-                    COLORS["accent"],
-                )
+                self._set_status("正在发送一次（仅 1 条）…", f"{reward_note}；其他失败不重试，不并发；HTTP429会冷却后有界重试。请等待结果，不要关闭窗口。", COLORS["accent"])
         elif phase == "result":
             report = self.report or {}
             sent = report.get("requests_sent", 0)
             total = report.get("activity_total", report.get("passes_requested", 1) or 1)
             requested = report.get("passes_requested", 1) or 1
             completed = report.get("passes_completed", 1 if report.get("ok") else 0) or 0
+            succeeded = report.get("requests_succeeded")
+            if succeeded is None:
+                succeeded = sum(1 for item in (report.get("activities") or []) if isinstance(item, dict) and item.get("rewarded"))
             if report.get("cancelled"):
                 self._set_status(
                     "已停止：后续轮次未发送",
-                    f"完成 {completed}/{requested} 轮，共发送 {sent} 条；未重试。逐项结果见下方。",
+                    f"完成 {completed}/{requested} 轮；实际HTTP尝试 {sent} 条（含429），成功 {succeeded} 条。逐项结果见下方。",
                     COLORS["warning"],
                 )
-            elif report.get("rate_limited"):
-                self._set_status(
-                    "已停止：服务器返回 HTTP 429 限流",
-                    f"完成 {completed}/{requested} 轮，共发送 {sent}/{total} 条；已立即停止，未重试。",
-                    COLORS["danger"],
-                )
+            elif not report.get("ok") and report.get("rate_limit_exhausted"):
+                self._set_status("已停止：429自动等待重试次数已用尽", f"完成 {completed}/{requested} 轮；实际HTTP尝试 {sent} 条（含429），其中成功 {report.get('requests_succeeded', 0)} 条；等待 {report.get('rate_limit_waits', 0)} 次后仍限流。逐项结果见下方。", COLORS["danger"])
             elif report.get("ok"):
+                recovered = f"期间429共 {report.get('rate_limit_events', 0)} 次，等待重试 {report.get('rate_limit_waits', 0)} 次后恢复。" if report.get("rate_limited") else ""
                 self._set_status(
                     "已完成：计划的所有轮次均被接受并返回奖励" if requested > 1 else "已完成：所选奖励的请求已被接受并返回奖励",
-                    f"完成 {completed}/{requested} 轮，共 {sent}/{total} 条，未重试。逐项结果见下方。",
+                    f"完成 {completed}/{requested} 轮，实际HTTP尝试 {sent} 条（含429），成功 {succeeded} 条。{recovered}逐项结果见下方。",
                     COLORS["success"],
                 )
             else:
+                recovered = f"期间HTTP429共 {report.get('rate_limit_events', 0)} 次，完成自动等待重试 {report.get('rate_limit_waits', 0)} 次。" if report.get("rate_limited") else ""
                 self._set_status(
                     "已停止：没有继续发送剩余请求",
-                    f"完成 {completed}/{requested} 轮，已发送 {sent}/{total} 条，未重试。原因与后续动作见下方。",
+                    f"完成 {completed}/{requested} 轮；实际HTTP尝试 {sent} 条（含429），成功 {succeeded} 条。{recovered}原因与后续动作见下方。",
                     COLORS["warning"],
                 )
         elif phase == "cleanup":
@@ -497,11 +510,10 @@ class BlueCoinApp:
         elif not st.can_capture:
             self._primary(row, "重新检查状态", self._recheck_and_render)
         else:
-            self._primary(
-                row, "开始抓取会话", self._start_capture,
-                state=("disabled" if self.busy else "normal"),
-            )
-        self._add("流程：抓取会话 → 预演（不联网）→ 选一种奖励 → 明确确认 → 每轮仅发送所选 1 条。", size=12, bold=True, pady=(2, 10))
+            self._primary(row, "开始抓取会话", self._start_capture, state=("disabled" if self.busy else "normal"))
+            if token_store.vault_metadata().get("exists"):
+                self._secondary(row, "复用已保存 token（先探活）", self._reuse_saved_token, left=10, state=("disabled" if self.busy else "normal"))
+        self._add("流程：抓取会话或复用已保存 token → 探活 → 预演 → 选一种奖励 → 明确确认 → 保留 429 安全保护地发送。", size=12, bold=True, pady=(2, 10))
         card, inner = self._card()
         card.pack(fill="x", pady=(0, 8))
         self._add("开始前", size=10, bold=True, fg=COLORS["accent"], bg=COLORS["card"],
@@ -514,10 +526,11 @@ class BlueCoinApp:
             "• 抓取借同一次 UAC 完成准备：便携版会为当前 exe 添加最小防火墙放行规则（仅入站 TCP 443，抓包结束后保留）；临时修改 hosts 并信任本次生成的一次性本地 CA。结束后先还原并验证 hosts，再移除 CA，最后停止中继。",
             size=10, bg=COLORS["card"], parent=inner, pady=(0, 4),
         )
-        self._add(
-            "• 会话 token 只保存在本程序内存中，不写入磁盘。本步骤不会发送任何奖励请求。",
-            size=10, bg=COLORS["card"], parent=inner, pady=(0, 0),
-        )
+        self._add("• 默认会话 token 只保存在进程内存，不写入磁盘；只有勾选“加密保存 token”才会写入当前 Windows 用户的 DPAPI 加密保险库，并可稍后探活复用。本步骤不会发送任何奖励请求。", size=10, bg=COLORS["card"], parent=inner, pady=(0, 0))
+        tk.Checkbutton(self.body, text="抓取成功后加密保存 token 到本地（Windows DPAPI，当前用户；可在下次启动后探活复用）", variable=self.save_token_var, bg=COLORS["bg"], fg=COLORS["text"], activebackground=COLORS["bg"], anchor="w", justify="left", wraplength=860).pack(fill="x", pady=(0, 8))
+        meta = token_store.vault_metadata()
+        if meta.get("exists"):
+            self._add("已保存 token：" + (f"sha8={meta.get('token_sha8')}，保存于 {meta.get('saved_utc')}。复用前会先发只读 GET 探活；失效需重新抓取，网络错误不会当成失效。" if meta.get('readable') else "文件存在但无法读取或格式不支持。"), size=9, fg=COLORS["muted"], pady=(0, 4))
         self._add(
             "仅限你自己的测试账号；使用可能违反游戏服务条款并带来账号风险。",
             size=9, fg=COLORS["muted"], pady=(4, 0),
@@ -596,8 +609,14 @@ class BlueCoinApp:
             "服务器会同时返回可用奖章与累计总数两项。",
             size=9, fg=COLORS["muted"], bg=COLORS["card"], parent=plan_inner, pady=(0, 6), wraplength=820,
         )
-        self._add("同一会话连续发送（可选）", size=10, bold=True, fg=COLORS["accent"],
-                  bg=COLORS["card"], parent=plan_inner, pady=(0, 3))
+        self._add("同一会话连续发送（可选）", size=10, bold=True, fg=COLORS["accent"], bg=COLORS["card"], parent=plan_inner, pady=(0, 3))
+        mode_row = tk.Frame(plan_inner, bg=COLORS["card"]); mode_row.pack(fill="x", pady=(0, 3))
+        tk.Label(mode_row, text="发送模式", font=(FONT, 10), fg=COLORS["text"], bg=COLORS["card"]).pack(side="left")
+        self.mode_combo = ttk.Combobox(mode_row, textvariable=self.send_mode_var, values=[label for _key, label in SEND_MODE_OPTIONS], state="readonly", font=(FONT, 10), width=48); self.mode_combo.pack(side="left", padx=(6, 12))
+        tk.Label(mode_row, text="批量（burst ≤20）", font=(FONT, 10), fg=COLORS["text"], bg=COLORS["card"]).pack(side="left")
+        self.batch_size_spin = tk.Spinbox(mode_row, from_=1, to=MAX_PASSES, textvariable=self.batch_size_var, width=4, font=(FONT, 10)); self.batch_size_spin.pack(side="left", padx=(5, 10))
+        tk.Label(mode_row, text="批后冷却 / 秒", font=(FONT, 10), fg=COLORS["text"], bg=COLORS["card"]).pack(side="left")
+        self.batch_cooldown_spin = tk.Spinbox(mode_row, from_=0, to=300, textvariable=self.batch_cooldown_var, width=5, font=(FONT, 10)); self.batch_cooldown_spin.pack(side="left", padx=(5, 0))
         plan_row = tk.Frame(plan_inner, bg=COLORS["card"])
         plan_row.pack(fill="x", pady=(0, 3))
         tk.Label(plan_row, text="轮数（1–20）", font=(FONT, 10), fg=COLORS["text"],
@@ -615,16 +634,17 @@ class BlueCoinApp:
         )
         self.interval_spin.pack(side="left", padx=(6, 12))
         self._add(
-            f"默认 1 轮、只发送所选奖励 1 条；多轮默认冷却 {DEFAULT_PASS_INTERVAL_SECONDS:g} 秒。"
-            "每轮成功后等待冷却再继续；较低冷却更易触发 HTTP 429。多轮复用本次会话（不重新抓取、token 仍只在内存），"
-            "每轮请求都重新生成随机字段并重新签名。",
+            f"稳妥间隔（默认）：每轮成功后按轮间冷却（默认 {DEFAULT_PASS_INTERVAL_SECONDS:g}s）。"
+            f"短间隔连发后长等待：每批最多 {DEFAULT_BATCH_SIZE} 条（低于实测9条边界）连续发，批后冷却 {DEFAULT_BATCH_COOLDOWN_SECONDS:g}s；最多20轮。"
+            "HTTP 429 不再立即终止：等待约65s后对未成功的那一轮做有界重试（默认最多3次），仍失败则停；其他失败/空奖励即停。"
+            "复用本次会话，每轮/重试都重新生成随机字段并重新签名。",
             size=9, fg=COLORS["muted"], bg=COLORS["card"], parent=plan_inner, pady=(0, 0), wraplength=820,
         )
         rules = (
             "• 每轮只请求所选 mixId 对应的那一个活动（1 条）；只有 HTTP 200、HashStatus: SignatureValid 且 rewards 非空才算成功\n"
-            "• 成功一轮后才等待轮间冷却；低于默认冷却会提示限流风险，首个失败、空奖励或 HTTP 429 立即停止全部后续轮次\n"
-            "• 不自动重试、不并发、不会发送 /Mission/end；不再在一轮内连发三个活动\n"
-            "• 奖励由服务器决定；复用会话不保证可重复领取。只显示 mixId × amount"
+            "• 稳妥模式按轮间冷却；连发模式按批发送后长等待。HTTP 429 为可恢复限流：等待冷却并对同一待完成轮有界重发，超过重试上限才停；其他非200/空奖励/网络失败即停\n"
+            "• 每轮/每次429重试重新随机字段和签名；不并发、不发送 /Mission/end；奖励由服务器决定，只显示 mixId × amount\n"
+            f"• 实测参考（单账号）：单批9条是失败边界，完整恢复约58–60s；默认选更保守的{DEFAULT_BATCH_SIZE}条/批、{DEFAULT_BATCH_COOLDOWN_SECONDS:g}s冷却"
         )
         rules_card, rules_inner = self._card()
         rules_card.pack(fill="x", pady=(0, 8))
@@ -644,37 +664,41 @@ class BlueCoinApp:
                 size=13, bold=True, pady=(8, 6), wraplength=820,
             )
             self._add(f"本轮所选：{label}", size=10, fg=COLORS["accent"], wraplength=820)
-            self._add("同一 token 复用；每轮只发一条请求，成功后等待设定冷却再继续。遇到首个失败、空奖励或 HTTP 429 会立即停止。",
+            self._add("同一 token 复用；每轮只发一条请求，成功后按所选模式冷却再继续。遇到 HTTP 429 会冷却后有界重试；其他失败或空奖励即停。",
                       size=10, fg=COLORS["muted"], pady=(0, 4))
             self._add("每轮请求都会重新生成随机字段并重新签名；只保留响应中的 mixId 与 amount。",
                       size=10, fg=COLORS["muted"])
-            row = self._button_row()
-            stop = ttk.Button(
-                row, text="停止后续轮次", style="Secondary.TButton", command=self._cancel_sending,
-            )
-            stop.pack(side="left")
-            self._body_refs["stop_send_btn"] = stop
-            self._add("停止不会中断已开始的当前轮；当前一轮结束后不再开始下一轮，也不会重试。",
-                      size=9, fg=COLORS["muted"], pady=(2, 0))
         else:
             self._add("正在发送所选奖励，最多 1 条请求…", size=13, bold=True, pady=(8, 6), wraplength=820)
             self._add(f"本次所选：{label}", size=10, fg=COLORS["accent"], wraplength=820)
             self._add("不会同时发送另外两个活动。请求重新生成随机字段并重新签名；只保留响应中的 mixId 与 amount。", size=10,
                       fg=COLORS["muted"], pady=(0, 4))
-            self._add("单条超时约 20 秒。请勿关闭窗口或断开网络。", size=10, fg=COLORS["muted"])
+            self._add("单条超时约 20 秒。HTTP 429 会进入可取消的冷却等待并有界重试；其他失败即停。", size=10, fg=COLORS["muted"])
+        row = self._button_row()
+        stop = ttk.Button(
+            row, text="停止后续轮次", style="Secondary.TButton", command=self._cancel_sending,
+        )
+        stop.pack(side="left")
+        self._body_refs["stop_send_btn"] = stop
+        self._add("冷却等待中停止会立即取消等待；请求进行中则等该条返回。停止后不再开始下一轮，也不再把剩余重试额度用于新的尝试。",
+                  size=9, fg=COLORS["muted"], pady=(2, 0))
 
     def _build_result(self) -> None:
         report = self.report or {}
         requested = int(report.get("passes_requested", 1) or 1)
         completed = int(report.get("passes_completed", 1 if report.get("ok") else 0) or 0)
         sent = report.get("requests_sent", 0)
-        total = report.get("activity_total", requested)
+        succeeded = report.get("requests_succeeded")
+        if succeeded is None:
+            succeeded = sum(1 for item in (report.get("activities") or []) if isinstance(item, dict) and item.get("rewarded"))
         if report.get("cancelled"):
-            heading = f"已停止：完成 {completed}/{requested} 轮 · 已发送 {sent} 条 · 未重试"
+            heading = f"已停止：完成 {completed}/{requested} 轮 · HTTP 尝试 {sent} 条（含429）· 成功 {succeeded} 条"
         elif report.get("ok"):
-            heading = f"发送完成：{completed}/{requested} 轮 · 共 {sent} 条 · 未重试"
+            recovered = f" · 429 后自动重试恢复（完成等待 {report.get('rate_limit_waits', 0)} 次）" if report.get("rate_limited") else ""
+            heading = f"发送完成：{completed}/{requested} 轮 · HTTP 尝试 {sent} 条（含429）· 成功 {succeeded} 条{recovered}"
         else:
-            heading = f"已停止：完成 {completed}/{requested} 轮 · 已发送 {sent}/{total} 条 · 未重试"
+            recovered = f" · 期间429共 {report.get('rate_limit_events', 0)} 次" if report.get("rate_limited") else ""
+            heading = f"已停止：完成 {completed}/{requested} 轮 · HTTP 尝试 {sent} 条（含429）· 成功 {succeeded} 条{recovered}"
         self._add(heading, size=13, bold=True, pady=(2, 8))
         rows = [item for item in (report.get("activities") or []) if isinstance(item, dict)]
         frame = tk.Frame(self.body, bg=COLORS["bg"])
@@ -826,6 +850,8 @@ class BlueCoinApp:
                     self._add_diag(str(payload))
                 elif kind == "capture_event":
                     self._on_capture_event(payload)
+                elif kind == "send_event":
+                    self._on_send_event(payload)
                 elif kind == "worker_done":
                     done_kind, result = payload
                     self._handle_worker_done(done_kind, result)
@@ -857,6 +883,8 @@ class BlueCoinApp:
             self._on_send_success(result)
         elif kind == "cleanup":
             self._on_cleanup_success(result)
+        elif kind == "vault":
+            self._on_vault_reuse_done(result)
 
     def _handle_worker_error(self, kind: str, exc: BaseException) -> None:
         self.busy = False
@@ -876,6 +904,35 @@ class BlueCoinApp:
             self._handle_send_error(exc)
         elif kind == "cleanup":
             self._handle_cleanup_error(exc)
+        elif kind == "vault":
+            self.info_message = "无法复用已保存的 token（保险库不可读/解密失败或签名材料不可用）；请重新抓取。"
+            self._add_diag(f"[vault] reuse failed: {type(exc).__name__}")
+            self.phase = "start"; self._render()
+
+    def _reuse_saved_token(self) -> None:
+        if self.busy: return
+        self._clear_secrets(); self.error_view = None; self.info_message = None
+        self._add_diag("[ui] saved-token reuse requested; will probe liveness first")
+        def work(_op: int):
+            token = token_store.load_token(); keyblock, exe = gm.load_signing_material(None)
+            result = probe_token(token=token, keyblock=keyblock, timeout=REQUEST_TIMEOUT)
+            return token, keyblock, exe, result
+        self._launch("vault", work)
+
+    def _on_vault_reuse_done(self, result: object) -> None:
+        if not isinstance(result, tuple) or len(result) != 4:
+            self.info_message = "已保存 token 的探活返回异常；请重新抓取。"; self._render(); return
+        token, keyblock, exe, probe = result
+        state = probe.get("state") if isinstance(probe, dict) else "unknown"
+        self._add_diag(f"[vault] probe state={state} status={probe.get('status') if isinstance(probe,dict) else None} sha8={token_sha8(str(token))}")
+        if state != "valid":
+            self.info_message = ("已保存的 token 已失效（通常是被重新登录的新会话取代）。请重新抓取；不要再用它发送。" if state == "invalid" else "暂时无法确认已保存 token 是否有效（网络/意外HTTP）；这不等于失效，请检查网络后重试探活。")
+            self.phase = "start"; self._render(); return
+        self.token = str(token); self.token_sha8 = token_sha8(self.token); self.keyblock = keyblock; self.exe_path = str(exe)
+        self.capture_outcome = {"source": "vault", "probe_state": "valid", "probe_status": probe.get("status"), "token_sha8": self.token_sha8}
+        self.preview_error = None; self.error_view = None; self.phase = "preview"
+        self._add_diag("[vault] saved token probe valid; signing material loaded; no reward request sent")
+        self._render()
 
     # ----------------------------------------------------------- capture flow
     def _start_capture(self) -> None:
@@ -1010,6 +1067,14 @@ class BlueCoinApp:
             return
         self.token = result.token
         self.token_sha8 = token_sha8(result.token)
+        self.vault_saved_for_session = False
+        if self.save_token_var.get():
+            try:
+                token_store.save_token(self.token); self.vault_saved_for_session = True
+                self._add_diag("[vault] token saved with Windows DPAPI current-user encryption")
+            except token_store.TokenStoreError as exc:
+                self._add_diag(f"[vault] encrypted save failed: {exc}")
+                self.info_message = "抓取成功，但 token 未能写入加密保险库；本次 token 只保留在进程内存中。"
         self.capture_outcome = {
             "hosts_clean": bool(result.hosts_clean),
             "cert_removed": bool(result.cert_removed),
@@ -1023,7 +1088,10 @@ class BlueCoinApp:
         }
         self.system_status = gm.ready_status(
             "抓取成功 · 系统已恢复",
-            "hosts 已还原、临时 CA 已移除、本地中继已停止；会话 token 只在内存中。",
+            "hosts 已还原、临时 CA 已移除、本地中继已停止；" + (
+                "token 已按选择保存为当前 Windows 用户的 DPAPI 加密副本，本次进程仍在内存中保留会话。"
+                if self.vault_saved_for_session else "本次会话 token 只保存在进程内存中。"
+            ),
         )
         self.system_unclean = False
         self.countdown_deadline = None
@@ -1104,73 +1172,43 @@ class BlueCoinApp:
         return reward_mix_from_label(self.reward_choice_var.get())
 
     def _confirm_and_send(self) -> None:
-        if self.busy or self.token is None or self.keyblock is None:
-            return
+        if self.busy or self.token is None or self.keyblock is None: return
         try:
-            passes, interval = gm.parse_send_plan(self.passes_var.get(), self.pass_interval_var.get())
-            mix_id = self._selected_reward_mix_id()
-            activity_id = activity_for_reward_mix(mix_id)
+            plan = gm.parse_mode_send_plan(self.send_mode_var.get(), self.passes_var.get(), self.pass_interval_var.get(), self.batch_size_var.get(), self.batch_cooldown_var.get())
+            mix_id = self._selected_reward_mix_id(); activity_id = activity_for_reward_mix(mix_id)
         except ValueError as exc:
-            messagebox.showwarning("发送设置无效", str(exc), parent=self.root)
-            return
-        label = REWARD_LABELS[mix_id]
-        medal_note = (
-            "（注意：奖章的两个 mixId 来自同一个活动；选其中任意一项都只发送一次活动 170839374，响应仍会同时包含可用奖章与累计总数两项。）\n\n"
-            if mix_id in (MEDALS_AVAILABLE_MIX_ID, MEDALS_TOTAL_MIX_ID) else ""
-        )
-        max_requests = passes
-        if passes == 1:
-            message = (
-                "本次只发送所选的一种奖励，每轮仅 1 条签名 POST：\n"
-                f"{label}\n"
-                f"对应活动：{activity_id}；不会同时发送另外两个活动。\n\n" + medal_note +
-                "• 仅限你自己的测试账号；可能违反游戏服务条款并带来账号风险\n"
-                "• 遇到首个失败、空奖励或 HTTP 429 立即停止\n"
-                "• 不重试、不并发\n"
-                "• 奖励由服务器决定\n\n"
-                "确认现在发送这一条吗？"
-            )
-            title = "确认发送一次（仅 1 条）"
+            messagebox.showwarning("发送设置无效", str(exc), parent=self.root); return
+        passes=plan["passes"]; mode=plan["mode"]; label=REWARD_LABELS[mix_id]
+        medal_note=("（注意：奖章的两个 mixId 来自同一个活动；选其中任意一项都只发送一次活动 170839374，响应仍会同时包含可用奖章与累计总数两项。）\n\n" if mix_id in (MEDALS_AVAILABLE_MIX_ID, MEDALS_TOTAL_MIX_ID) else "")
+        if mode == "burst":
+            pace = f"短间隔连发后长等待：每批最多 {plan['batch_size']} 条连续发送，批后冷却 {plan['batch_cooldown']:g} 秒"
+            warn = f"• 注意：批后冷却低于实测完整恢复范围约58–60秒，可能触发429或只恢复部分额度\n" if plan['batch_cooldown'] < 60 else ""
         else:
-            cooldown_seconds = max(0.0, (passes - 1) * interval)
-            pace_warning = ""
-            if interval < DEFAULT_PASS_INTERVAL_SECONDS:
-                pace_warning = (
-                    f"• 注意：当前冷却低于实测安全默认 {DEFAULT_PASS_INTERVAL_SECONDS:g} 秒，"
-                    "更容易触发 HTTP 429（触发后会立即停止）\n"
-                )
-            message = (
-                f"将复用同一会话连续发送 {passes} 轮，每轮只发送所选的一种奖励：\n"
-                f"{label}\n"
-                f"对应活动：{activity_id}；每轮仅 1 条签名 POST，最多 {max_requests} 条，不会同时发送另外两个活动。\n\n" + medal_note +
-                f"• 每轮只请求活动 {activity_id}；每条重新生成随机字段并重新签名\n"
-                f"• 每轮成功后等待 {interval:g} 秒再开始下一轮；轮间冷却合计至少 {cooldown_seconds:g} 秒（不含请求耗时）\n"
-                "• 遇到首个失败、空奖励或 HTTP 429 立即停止全部后续轮次\n"
-                "• 不自动重试、不并发；只有开始下一轮前可以停止\n"
-                + pace_warning +
-                "• 仅限你自己的测试账号；可能违反游戏服务条款并带来账号风险\n"
-                "• 奖励由服务器决定；不保证可以重复领取\n\n"
-                f"确认现在发送这 {passes} 轮（最多 {max_requests} 条）吗？"
-            )
-            title = f"确认连续发送 {passes} 轮"
-        confirmed = messagebox.askyesno(
-            title=title, message=message, icon="warning",
-            default="no", parent=self.root,
+            pace = f"稳妥间隔：每轮成功后等待 {plan['pass_interval']:g} 秒"
+            warn = f"• 注意：轮间冷却低于实测安全默认 {DEFAULT_PASS_INTERVAL_SECONDS:g} 秒，更容易触发 HTTP 429\n" if passes > 1 and plan['pass_interval'] < DEFAULT_PASS_INTERVAL_SECONDS else ""
+        title = "确认发送一次（仅 1 条）" if passes == 1 else (f"确认短间隔连发 {passes} 轮（每批≤{plan['batch_size']}，长冷却）" if mode == "burst" else f"确认连续发送 {passes} 轮")
+        message = (
+            f"将复用同一会话发送 {passes} 轮，每轮只发送所选的一种奖励：\n{label}\n"
+            f"对应活动：{activity_id}；每轮仅 1 条签名 POST，计划成功 {passes} 条，不会同时发送另外两个活动。\n\n" + medal_note +
+            f"• 发送模式：{pace}\n"
+            "• 每轮只请求所选活动；每条（含429后的重试）重新生成随机字段并重新签名\n"
+            f"• HTTP 429 不再立即终止：等待约 {DEFAULT_RATE_LIMIT_COOLDOWN_SECONDS:g} 秒后重试同一待完成轮，最多 {DEFAULT_MAX_RATE_LIMIT_RETRIES} 次等待/次运行；用尽后停止\n"
+            "• 其他失败、空奖励或网络错误立即停止，不重试那些错误；不并发；冷却/等待期间可停止\n" + warn +
+            "• 仅限你自己的测试账号；可能违反游戏服务条款并带来账号风险；奖励由服务器决定，不保证可重复领取\n\n"
+            f"确认现在发送这 {passes} 轮吗？"
         )
-        if not confirmed:
-            return
+        if not messagebox.askyesno(title=title, message=message, icon="warning", default="no", parent=self.root): return
         self._start_sending()
 
     def _start_sending(self) -> None:
         if self.busy or self.token is None or self.keyblock is None:
             return
         try:
-            passes, interval = gm.parse_send_plan(self.passes_var.get(), self.pass_interval_var.get())
-            mix_id = self._selected_reward_mix_id()
-            activity_id = activity_for_reward_mix(mix_id)
+            plan = gm.parse_mode_send_plan(self.send_mode_var.get(), self.passes_var.get(), self.pass_interval_var.get(), self.batch_size_var.get(), self.batch_cooldown_var.get())
+            passes=plan["passes"]; interval=plan["pass_interval"]; mode=plan["mode"]
+            mix_id = self._selected_reward_mix_id(); activity_id = activity_for_reward_mix(mix_id)
         except ValueError as exc:
-            messagebox.showwarning("发送设置无效", str(exc), parent=self.root)
-            return
+            messagebox.showwarning("发送设置无效", str(exc), parent=self.root); return
         token = self.token
         keyblock = self.keyblock
         self.report = None
@@ -1178,27 +1216,54 @@ class BlueCoinApp:
         self.error_view = None
         self.send_passes_requested = passes
         self.send_reward_mix_id = mix_id
+        self.send_mode = mode; self.send_batch_size = plan["batch_size"]; self.send_batch_cooldown = plan["batch_cooldown"]
+        self.send_live_title = ""; self.send_live_detail = ""
         self.send_cancel_event = threading.Event()
         cancel_event = self.send_cancel_event
         self.phase = "sending"
         self._add_diag(
-            f"[ui] user confirmed {passes} pass(es), pass_interval={interval:g}s, "
+            f"[ui] user confirmed {passes} pass(es), mode={mode}, pass_interval={interval:g}s, "
+            f"batch_size={plan['batch_size']}, batch_cooldown={plan['batch_cooldown']}, "
             f"reward_mix_id={mix_id}, activity_id={activity_id}"
         )
         self._render()
 
+        event_queue = self.q
         def work(op: int) -> dict:
             return redeem_passes(
                 token=token, keyblock=keyblock, timeout=REQUEST_TIMEOUT,
                 delay=DEFAULT_DELAY_SECONDS, passes=passes, pass_interval=interval,
-                reward_mix_id=mix_id, cancel_event=cancel_event,
+                reward_mix_id=mix_id, send_mode=mode, batch_size=plan["batch_size"],
+                batch_cooldown=plan["batch_cooldown"] if plan["batch_cooldown"] is not None else DEFAULT_BATCH_COOLDOWN_SECONDS,
+                rate_limit_cooldown=DEFAULT_RATE_LIMIT_COOLDOWN_SECONDS, max_rate_limit_retries=DEFAULT_MAX_RATE_LIMIT_RETRIES,
+                cancel_event=cancel_event, progress=lambda event: event_queue.put(("send_event", op, event)),
             )
 
         self._launch("send", work)
 
+    def _on_send_event(self, event: dict) -> None:
+        if not isinstance(event, dict): return
+        kind=event.get("event"); passes=self.send_passes_requested or 1
+        if kind == "cooldown":
+            seconds=float(event.get("waited_seconds") or 0)
+            if event.get("kind") == "rate_limit":
+                self.send_live_title=f"遇到 HTTP 429 限流：冷却 {seconds:g} 秒后重试第 {event.get('pass_index')} 轮…"
+                self.send_live_detail="这是可恢复限流，不是 token 失效。等待期间可点“停止后续轮次”立即取消；有界重试用尽才会终止。"
+            else:
+                self.send_live_title=f"已完成一批：长冷却 {seconds:g} 秒后继续下一轮…"
+                self.send_live_detail=f"已完成 {event.get('completed_passes')} 个成功轮次；下一轮 {event.get('next_pass_index')}。等待期间可停止，不会开始新请求。"
+            self._add_diag(f"[send] cooldown kind={event.get('kind')} waited_seconds={seconds:g} pass={event.get('pass_index', event.get('next_pass_index'))}")
+        elif kind == "resume":
+            self.send_live_title=f"冷却结束，继续发送（{passes} 轮计划）…"
+            self.send_live_detail="同一会话复用；每条重新签名。可点“停止后续轮次”。"
+        elif kind == "pass_done":
+            self.send_live_title=f"正在发送：已完成 {event.get('passes_completed')}/{passes} 轮…"
+            self.send_live_detail="HTTP429会自动等待后重试待完成轮；其他失败即停。可点“停止后续轮次”。"
+        else: return
+        if self.phase == "sending": self._render_status()
+
     def _cancel_sending(self) -> None:
-        if self.active_kind != "send" or self.send_cancel_event is None:
-            return
+        if self.active_kind != "send" or self.send_cancel_event is None: return
         self.send_cancel_event.set()
         self._add_diag("[ui] stop requested; no new pass after the current one")
         button = self._body_refs.get("stop_send_btn")
@@ -1209,7 +1274,7 @@ class BlueCoinApp:
                 pass
         self._set_status(
             "正在停止后续轮次…",
-            "当前一轮会完成并记录；不会开始下一轮，也不会自动重试。",
+            "正在冷却时立即停止；正在请求中则等该请求返回。不会开始下一轮或再次重试，已完成的整轮会保留。",
             COLORS["accent"],
         )
 
@@ -1221,8 +1286,10 @@ class BlueCoinApp:
         self.report = report
         self._add_diag(
             f"[send] finished ok={report.get('ok')} passes={report.get('passes_completed')}/"
-            f"{report.get('passes_requested')} sent={report.get('requests_sent')}/{report.get('activity_total')} "
+            f"{report.get('passes_requested')} attempts={report.get('requests_sent')}/{report.get('activity_total')} "
+            f"succeeded={report.get('requests_succeeded')} mode={report.get('send_mode')} "
             f"reward_mix_id={report.get('reward_mix_id')} rate_limited={report.get('rate_limited')} "
+            f"rate_limit_events={report.get('rate_limit_events')} rate_limit_waits={report.get('rate_limit_waits')} "
             f"cancelled={report.get('cancelled')} stopped_reason={report.get('stopped_reason')}"
         )
         self.phase = "result"
@@ -1328,6 +1395,7 @@ class BlueCoinApp:
         self.send_cancel_event = None
         self.send_passes_requested = None
         self.send_reward_mix_id = None
+        self.send_live_title = ""; self.send_live_detail = ""
 
     def _reset_to_start(self) -> None:
         if self.busy:
@@ -1343,7 +1411,14 @@ class BlueCoinApp:
         self.armed_game_requested = False
         self.passes_var.set("1")
         self.pass_interval_var.set(f"{DEFAULT_PASS_INTERVAL_SECONDS:g}")
+        self.send_mode_var.set(SEND_MODE_OPTIONS[0][1])
+        self.batch_size_var.set(str(DEFAULT_BATCH_SIZE))
+        self.batch_cooldown_var.set(f"{DEFAULT_BATCH_COOLDOWN_SECONDS:g}")
+        self.save_token_var.set(False)
+        self.vault_saved_for_session = False
         self.reward_choice_var.set(DEFAULT_REWARD_LABEL)
+        self.send_mode = DEFAULT_SEND_MODE; self.send_batch_size = None; self.send_batch_cooldown = None
+        self.send_live_title = ""; self.send_live_detail = ""
         self.info_message = None
         self._recheck_status()
         self.phase = "start"
@@ -1458,7 +1533,7 @@ class BlueCoinApp:
                 self.send_cancel_event.set()
                 self._set_status(
                     "正在停止后续轮次…",
-                    "当前一轮完成后将自动关闭窗口；不会开始下一轮，也不会自动重试。",
+                    "当前一轮完成后将自动关闭窗口；不会开始下一轮，也不会继续自动重试。",
                     COLORS["accent"],
                 )
             else:

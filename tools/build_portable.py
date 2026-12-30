@@ -355,6 +355,28 @@ def _smoke_cli_redeem(cli: Path, workdir: Path, token_file: Path, block_file: Pa
     combined = out + err
     if token in combined or block.hex() in combined:
         fail("frozen CLI dry-run leaked token or keyblock bytes")
+    # Exercise the new bounded-retry/burst policy in a network-free plan.
+    rc, out, err = run_command([cli, "redeem", "--token-file", token_file,
+                                "--keyblock-file", block_file, "--passes", "5",
+                                "--send-mode", "burst", "--batch-size", "2",
+                                "--batch-cooldown", "60", "--json"], cwd=workdir, timeout=60)
+    if rc != 0:
+        fail(f"frozen CLI burst dry-run failed (rc={rc}): {err.strip()[-500:]}")
+    try:
+        burst = json.loads(out)
+    except Exception as exc:
+        fail(f"frozen CLI burst dry-run output is not JSON: {exc}")
+    expected = {"mode": "dry-run", "reward_mix_id": 2254107389, "activities": [2140130854],
+                "passes_requested": 5, "send_mode": "burst", "batch_size": 2,
+                "batch_cooldown_seconds": 60.0, "pass_interval_seconds": 25.0,
+                "rate_limit_cooldown_seconds": 65.0, "max_rate_limit_retries": 3,
+                "max_requests": 5, "max_http_attempts_without_429": 8, "keyblock_bytes": 512}
+    for key, value in expected.items():
+        if burst.get(key) != value:
+            fail(f"frozen CLI burst dry-run field {key} was {burst.get(key)!r}, expected {value!r}")
+    combined = out + err
+    if token in combined or block.hex() in combined:
+        fail("frozen CLI burst dry-run leaked token or keyblock bytes")
 
 
 def smoke_frozen_bundle(bundle_dir: Path, version: str) -> None:
@@ -373,6 +395,22 @@ def smoke_frozen_bundle(bundle_dir: Path, version: str) -> None:
         root = Path(td)
         token_file, block_file, token, block = _write_synthetic_inputs(root)
         _smoke_cli_redeem(cli, root, token_file, block_file, token, block)
+        # Exercise the packaged Windows DPAPI vault with a synthetic UUID only.
+        vault_file = root / "smoke_session_vault.dat"
+        vault_env = {"HD2_BLUECOIN_VAULT_FILE": str(vault_file)}
+        rc, out, err = run_command([cli, "token", "save", "--token-file", token_file], cwd=root, env_extra=vault_env, timeout=60)
+        if rc != 0 or not vault_file.is_file() or token in out + err:
+            fail(f"frozen CLI DPAPI vault save smoke failed: rc={rc} out={out!r} err={err!r}")
+        rc, out, err = run_command([cli, "token", "status", "--json"], cwd=root, env_extra=vault_env, timeout=60)
+        try:
+            status = json.loads(out)
+        except Exception as exc:
+            fail(f"frozen CLI vault status is not JSON: {exc}")
+        if rc != 0 or not status.get("exists") or not status.get("readable") or status.get("token_sha8") != hashlib.sha256(token.encode()).hexdigest()[:8]:
+            fail(f"frozen CLI DPAPI vault status smoke failed: rc={rc} payload={status!r}")
+        rc, out, err = run_command([cli, "token", "delete"], cwd=root, env_extra=vault_env, timeout=60)
+        if rc != 0 or vault_file.exists() or token in out + err:
+            fail(f"frozen CLI DPAPI vault delete smoke failed: rc={rc} err={err!r}")
         rc, out, err = run_command([cli, "redeem", "--token-file", token_file,
                                     "--keyblock-file", block_file, "--delay", "31"], cwd=root, timeout=60)
         if rc != 2:

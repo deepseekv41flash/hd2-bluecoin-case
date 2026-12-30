@@ -6,9 +6,37 @@
 >
 > **前基线提交**：`fb54720b100205a5702f3a04366d382d1b8b3fd0`（`0.2.0-rc.1`）；rc.2 的代码/构建提交为 `59748bf96fab28d057d405543112ea091442d043`，最终文档提交以 `git log` 为准；下方 rc.1/0.2.0 记录保留为已验证基线
 >
-> **当前版本与形态**：`0.4.0-alpha.2`（单奖励发送 + 抓到 token 后可关闭游戏提示的功能候选 alpha），Python 3.11+ / Windows CLI + Tkinter/ttk 单窗口 GUI + PyInstaller onedir 便携包。**alpha.2 已从干净树 commit `a6ebbc511cbd846768d783ac270952c36da73f6a` 构建并通过 135 项离线测试、冻结离线 smoke 和分包 smoke；新增提示尚未用真实抓包在冻结包实机确认，alpha 系列的单奖励发送尚未做真实奖励 live**。当前预发布版 [v0.4.0-alpha.2](https://github.com/deepseekv41flash/hd2-bluecoin-case/releases/tag/v0.4.0-alpha.2) 提供合并便携包 + CLI-only + GUI-only ZIP + SHA256SUMS；上一版 `v0.4.0-alpha.1`（单奖励机制，clean-tree commit `8e35be0`，133 测试）与 `v0.3.0-rc.2` 保留可下载。承继的抓包/防火墙逻辑未改，实机抓包 live 记录来自 rc.2（自有测试号；rc.1 的 180 秒排空/多轮/限流见 evidence §7，rc.2 见 §8，alpha.1 见 §9，alpha.2 见 §10）。未做代码签名、无自动更新**
+> **当前版本与形态**：`0.5.0-alpha.1`（HTTP429有界等待重试 + 稳妥/`burst`短间隔连发长等待 + 显式DPAPI加密token保险库与签名只读探活复用），Python 3.11+ / Windows CLI + Tkinter/ttk 单窗口GUI + PyInstaller onedir便携包。前基线`v0.4.0-alpha.2`（commit `a6ebbc5`，135测试）及`v0.4.0-alpha.1`、`v0.3.0-rc.2`保留为历史；当前源码测试182项通过，**新发送策略、线上探活与保险库复用尚未做真实账号产品级live**。冻结构建/发布结果见下方0.5.0最新交接与evidence §13。未签名、无自动更新。
 
 这份文档给下一会话或下一位维护者直接接手用。聊天记录不是前提；先读本文，再按需查 [README](../README.md)、[SECURITY](../SECURITY.md)、[evidence](evidence.md)、[CHANGELOG](../CHANGELOG.md) 和源码。
+
+## 0.5.0-alpha.1 最新交接（2026-12-30，优先阅读）
+
+> 本段优先于下方alpha.2/alpha.1/rc.2记录。用户询问能否去除“429即停”、新增“短间隔连发后长等待”和token本地保存/探活/复用；已授权并实现这三项。以下为功能、验证、限制；构建/发布实际结果随后补记。
+
+### 实现（源码）
+
+- **客户端 `hd2bluecoin/client.py`**：常量 `DEFAULT_RATE_LIMIT_COOLDOWN_SECONDS=65.0`、`DEFAULT_MAX_RATE_LIMIT_RETRIES=3`、`DEFAULT_BATCH_SIZE=8`、`DEFAULT_BATCH_COOLDOWN_SECONDS=65.0`、`TOKEN_PROBE_PATH="/api/FriendsV2/FriendCode"`。新增 `validate_send_policy()`（CLI dry-run/确认共用；burst才校验batch_size 1–20和batch_cooldown 0–300，rate_limit_cooldown 0–300，max_calls 0–10；steady允许GUI传None）。`redeem_passes()`：steady成功轮间等pass_interval；burst单活动每轮一条，批内无停顿、满batch_size且尚有后续轮次时等batch_cooldown、最后一批不等；429时若已完成等待次数<max_rate_limit_retries，等rate_limit_cooldown后重试同一待完成轮，每次重签新随机字段；等待用`cancel_event.wait`可取消，取消时冷却事件`waited=False`、不会发下一请求；预算跨轮共享、耗尽`rate_limited`/`rate_limit_exhausted=True`；max=0立即停；其他非200/空奖励/签名失败/网络错立即停不重试；进度回调支持request/cooldown/resume/pass_done且异常不影响发送。报告`requests_sent`为实际尝试（含429），新增`requests_succeeded, rate_limit_exhausted, rate_limit_events(int), rate_limit_waits(完成等待数), rate_limit_cooldown_seconds, max_rate_limit_retries, send_mode, batch_size, batch_cooldown_seconds, cooldowns`，activities增`attempt`。`probe_token()`：签名GET固定路径，头Authorization/session+ct+X-Signature+Key_ID等，空body，不保留响应；仅200 valid，401/403 invalid，其余（429/5xx/404/204/网络）unknown；返回state/status/hash_status/elapsed/network_error(redacted)/retry_after/path/token_sha8。
+- **新 `hd2bluecoin/token_store.py`**：仅Windows当前用户DPAPI（ctypes crypt32 CryptProtectData/CryptUnprotectData，UI_FORBIDDEN，LocalFree）。`default_vault_file()`默认`%LOCALAPPDATA%\HD2BlueCoinCase\session_vault.dat`，`HD2_BLUECOIN_VAULT_FILE`测试覆盖。`save_token`先验证UUID，再DPAPI加密，临时文件+fsync+os.replace原子写；JSON version1/protection/saved_utc/token_sha8/base64密文，无明文。`load_token`校验格式、base64、DPAPI、UUID、sha8完整性；错误统一TokenStoreError不含秘密。`vault_metadata`只读非秘密且类型/长度受限；`delete_token`幂等。
+- **CLI `hd2bluecoin/cli.py`**：redeem新flag及互斥token源`--token-file`/`--saved-token`；新策略在任何探活/发送前校验；dry-run显示模式、429策略、无秘密saved_token_probe（有探活时标签注明liveness probe only；无saved-token仍不联网），人读/JSON报告显示实际尝试、成功、重试/冷数据；`--saved-token`顺序load vault→probe→仅valid继续；invalid退出1、unknown退出2且不发送；`capture --save-token`额外加密保存（失败返回1但明文文件已写的事实保留）；`token save|probe|delete|status`；明文`--token-file`不自动删除。
+- **GUI `hd2bluecoin/gui.py` / `gui_model.py`**：开始页显式opt-in复选框默认False、显示已存元数据、存在保险库才显示“复用已保存 token（先探活）”；捕获成功后仅在勾选时save_token，成功/失败状态区分并保留内存会话；返回开始重置复选框False，vault不自动删除。复用worker加载/解密/探活，valid才进preview（尚无奖励发送）；invalid/unknown回start提示不发送，异常泛化`[vault] reuse failed: <类型>`。preview新增模式Combo+批量+批后冷却（默认steady/8/65/25）。`parse_mode_send_plan`验证并返回mode/passes/pass_interval/batch_size/batch_cooldown（steady返回None batch字段，客户端接受）。单轮也有停止按钮便于取消429冷却；`_on_send_event`实时显示429/批冷却/恢复/轮完成；`_start_sending`传cancel_event/progress及默认65/3。结果/状态/摘要显示attempt与成功数、429恢复或耗尽；steady默认不再被batch_size=None阻断。诊断保留新聚合/attempt、不导出token/密文。
+- **tools/build_portable.py**：冻结离线smoke除旧版单奖励/非法输入/保护路径/helper/GUI初始化外，新增burst dry-run字段断言及合成UUID真实DPAPI保存→status→删除（`HD2_BLUECOIN_VAULT_FILE`指向临时目录），不触网。
+
+### 验证（离线）
+
+- **182项unittest全通过**（135+47）；`compileall`、`git diff --check`、hygiene通过。真实Windows DPAPI临时路径往返通过；探活仅mock opener，未对生产API发请求。完整分布与修复见`docs/evidence.md` §13。
+- 初次实现后修复三个真实缺陷：①steady GUI会传batch_size=None而初稿验证拒绝→提取策略校验仅在burst校验批量；②单轮GUI此前没有停止按钮→所有发送均提供；③初稿结果标题/摘要仍写“未重试/立即停止”与恢复矛盾→按实际尝试/成功/等待和恢复/耗尽/取消分支更新。token_store也重写并加sha8完整性检查。
+
+### 使用入口/默认与限定
+
+- CLI稳妥默认仍`steady`25s；`--send-mode burst`或GUI下拉框启用小批：默认8条/批、65s满批后等待、最后一批不等、最多20轮；`--pass-interval`对burst忽略。429默认等65s重试同一待完成轮，整次运行最多3次等待；`--max-rate-limit-retries 0`恢复旧即停；预算上限10可调；非429错误绝不重试。GUI使用默认65s/3次但不能在界面单独改这两个值。
+- 默认依据实测9成功边界和58–60s完整恢复留余量，**不是安全配额/服务端承诺**；单账号、单活动、顺序、历史样本，跨账号/跨活动/长期未知。不要并发；上限只为有界恢复。
+- Token保存显式opt-in：GUI复选框默认关，CLI `capture --save-token`或`token save --token-file`。探活需本机签名块；`redeem --saved-token`/GUI仅valid进后续，invalid/unknown都不发。`unknown`不是失效。DPAPI保护静态文件不被其他Windows用户直接解密，但不防同用户恶意软件/内存/主动泄露；保险库不随完成/关窗/发送结束删除，需`token delete`或手动删除。关闭游戏不吊销token，新登录使旧token失效。
+- 未做新路径live：没有真实账号，也没有冻结程序实机发送/探活/复用；§11/§12的72/45成功等是发布前alpha.2后仓外探针历史证据，仅用于选择保守默认。不要将冻结smoke的合成UUID DPAPI往返称为线上有效token验证。
+
+### 构建与发布记录
+
+（待干净树构建后补记commit、大小/SHA-256、CI与Release API核对；若未发布必须如实保留未发布状态。）
 
 ## 0.4.0-alpha.2 最新交接（2026-12-30，优先阅读）
 

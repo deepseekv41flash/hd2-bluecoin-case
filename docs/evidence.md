@@ -489,3 +489,32 @@
 - **若将来做“连发后长等待”模式**：追求整批安全恢复应以约58–60秒为实测参考并留余量，不能使用38秒这个“仅部分额度”边界。基于此前观察，9是失败边界仍非安全配额；推荐保守批量≤8、冷却≥60秒并允许取消。若只是一次单请求，较早可能成功，但随后仍可能429，不适合做全批恢复承诺。
 - **边界**：一个测试号/新token/单活动2140130854/单机单网络/无并发；请求耗时有0.8–8.5s波动，时间是客户端观察，边界会受上批请求时间分布影响；每个候选尤其58秒只有一次独立确认，精确到秒级/约1秒区间都不能当作跨日/跨活动/长期保证。未改产品代码、默认冷却、429即停或已发布资产。
 - **清理**：私有token文件已删除、游戏/探针进程退出、`inspect_system_status()=ready`，仓外仅留脱敏聚合JSON与私有脚本。
+
+## 13. 0.5.0-alpha.1：429有界重试、burst模式与DPAPI token保险库（2026-12-30，离线实现与验证）
+
+### 13.1 范围与安全声明
+
+- 本版实现三项用户明确要求的产品能力：HTTP429有界等待重试、短间隔连发后长等待模式、本地加密保存token并探活复用。设计依据为§11/§12的单账号实测；**本版没有新增真实账号请求**。§11/§12的live数据来自alpha.2之后的仓外探针，不能算作0.5.0-alpha.1产品路径的live验证。
+- 未读取、迁移或复用任何真实账号token。DPAPI测试全部使用临时目录、合成UUID和合成keyblock，并在测试结束删除；未调用线上探活接口。探活测试为mock opener，校验请求但不发网络包。
+- 本轮未改抓包、180秒排空、防火墙、签名算法或实际奖励映射；未创建/运行游戏进程或私有探针，系统清理状态不变。
+
+### 13.2 离线自动化验证（本机源码树）
+
+- 环境：Windows x64当前用户，Python源码环境；工作目录为仓库根。执行 `python -X utf8 -m unittest discover -s tests -q`：**Ran 182 tests，OK**（alpha.2为135，新增47）。执行 `python -X utf8 -m compileall -q hd2bluecoin tests` 与 `git diff --check` 通过。
+- 新增 `tests/test_token_store.py`（7项，Windows DPAPI真实往返）：`save_token→load_token` 同一合成UUID成功；磁盘文件不含明文、base64原文或hex原文，仅版本/保护类型/时间/sha8/密文blob；覆盖与删除；环境变量 `HD2_BLUECOIN_VAULT_FILE` 决定默认路径；非法UUID不写文件；非JSON、截断、错误版本/保护字段、非base64、篡改密文失败关闭；篡改摘要被完整性校验拒绝且错误不含token；元数据类型异常不导致界面崩溃。
+- `tests/test_client.py`（39项）：429后等待65秒并重试同一待完成轮；重试body随机字段变化、签名不同且逐条可验证；预算2次时3次429后停止不再等；预算0立即停止；预算跨轮共享；429耗尽`stopped_reason=rate_limited/rate_limit_exhausted=True`；burst 5轮/批2仅在完成第2、4轮后各等65秒、最后一批不等；burst少于批大小零冷却；取消等待时发出`waited=False`冷却事件且不继续；间隔取消；预先取消不发请求；422/空奖励/网络错从不重试；进度事件完整顺序与回调异常不影响发送；稳态传`batch_size=None`合法。探活新增：签名GET固定host/path、空body、Authorization/ct/X-Signature/Key_ID正确、响应正文丢弃；200→valid，401/403→invalid，429/404/500/204/URLError→unknown；429头Retry-After记录；输入非法不调用opener；结果不含token。
+- `tests/test_cli.py`（27项）：新增模式/批量/冷却/重试参数范围在dry-run与确认前校验，失败退出2无opener；dry-run JSON/human新字段与上限；确认kwargs、429和满批进度打印；`--saved-token`顺序为load→probe→redeem，invalid退出1/unknown退出2均不调用redeem、不输出原token；dry-run只探活不发奖励并标注；读取/策略错误不探活；`token save/status/probe/delete`与退出码、JSON、错误；临时路径真实DPAPI CLI保存→状态→加载→mock探活→删除；capture默认不保存、`--save-token`额外保存且失败时报告退出1（明文文件已写的状态如实保留）。
+- `tests/test_gui_model.py`（24项）：模式解析/范围/稳态忽略burst字段；成功中429恢复说明、耗尽说明、后续其他失败时仍统计此前等待、取消说明；不再声称未重试；诊断保留新字段与attempt并去除签名/请求字段。
+- `tests/test_gui_flow.py`（23项，真实Tk）：模式下拉/批量/冷却确认与发送kwargs；非法burst设置阻断；单轮发送有停止按钮、可取消冷却；429/批后/恢复/pass_done实时状态；默认不勾选，显式勾选捕获后调用DPAPI保存并更新状态/诊断（mock保存避免真实落盘），失败仍保留内存会话并提示；保险库元数据仅存在时显示复用按钮；valid在worker内探活→有结果才进入预览→未发送→显式确认后才发送，探活发生在前；invalid/unknown回开始页且不发送、不持token；解密失败泛化提示；不泄露token/密文。
+
+### 13.3 实现审查中修正的关键问题（测试与代码证据）
+
+- `redeem_passes()`初稿在steady由GUI传`batch_size=None`时仍强制整数校验，会在真实GUI路径以`ClientError`阻断；现提取`validate_send_policy()`，burst才校验批量/批冷却，steady忽略；CLI在加载签名材料/探活前调用同一校验。
+- 初稿单轮发送不创建停止按钮，429冷却期间无法从GUI取消；现发送页无论轮数都有停止按钮，并新增单轮停止测试。
+- 初稿结果页仍写“未重试/立即停止”，与已恢复429矛盾；现区分实际HTTP尝试、成功数、完成等待数，恢复/耗尽/取消分支分别描述。CLI请求行不再把实际尝试数与成功目标混成“5/4 sent”。
+- `token_store.py`在初稿已通过编译后，用本机真实DPAPI验证；重写为可读实现、唯一临时文件+fsync+os.replace、显式LocalFree、DPAPI失败错误码、读取后UUID与sha8完整性校验。探活分类与CLI门禁在全部测试后逐项复核。
+- 未知/瞬态HTTP或网络错误不被当作token失效，且都不触发自动奖励发送；显式0次等待才会让429立即停止。
+
+### 13.4 冻结构建与发布
+
+本节在干净树构建、分包和发布完成后补充实际结果；任何未执行的live验证不会在此标记为通过。

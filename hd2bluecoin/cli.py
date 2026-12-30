@@ -14,6 +14,8 @@ from .certs import CertificateError
 from .client import (
     DEFAULT_DELAY_SECONDS,
     DEFAULT_PASS_INTERVAL_SECONDS,
+    DEFAULT_BATCH_SIZE, DEFAULT_BATCH_COOLDOWN_SECONDS, DEFAULT_MAX_RATE_LIMIT_RETRIES,
+    DEFAULT_RATE_LIMIT_COOLDOWN_SECONDS,
     DEFAULT_REWARD_MIX_ID,
     HOST,
     KNOWN_REWARD_MIX_IDS,
@@ -24,8 +26,10 @@ from .client import (
     activity_for_reward_mix,
     read_session_token,
     redeem_passes,
+    probe_token,
     token_sha8,
     validate_run_inputs,
+    validate_send_policy,
 )
 from .elevation import ElevationError
 from .paths import default_token_file
@@ -37,6 +41,7 @@ from .keyblock import (
     load_keyblock_file,
 )
 from .signing import SigningError
+from . import token_store
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -52,11 +57,13 @@ def build_parser() -> argparse.ArgumentParser:
         description=(
             "Sequential passes using the same captured session token. Each pass sends exactly ONE signed POST "
             "for the activity selected by --mix-id; it does not send the other reward types. --passes requests "
-            "up to 20 passes; stop on the first failure, empty rewards or HTTP 429. No retry, no concurrency, "
-            "no Mission/end. Dry-run is the default."
+            "up to 20 passes. HTTP 429 waits and retries the pending pass a bounded number of times; other failures stop. "
+            "steady mode spaces passes; burst mode sends small batches then a measured long cooldown. No concurrency, no Mission/end."
         ),
     )
-    p.add_argument("--token-file", required=True, help="private file containing only the current session UUID")
+    token_source = p.add_mutually_exclusive_group(required=True)
+    token_source.add_argument("--token-file", help="private file containing only the current session UUID")
+    token_source.add_argument("--saved-token", action="store_true", help="load the DPAPI-encrypted local vault and probe liveness before any send")
     source = p.add_mutually_exclusive_group()
     source.add_argument("--exe", help="your helldivers2.exe (auto-detected via Steam if omitted)")
     source.add_argument("--keyblock-file", help="explicit 512-byte block, e.g. a research-lab candidate")
@@ -80,6 +87,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="pause after a fully rewarded pass before the next pass (0..300s, default 25s)",
     )
     p.add_argument("--confirm-send", action="store_true", help="actually send the explicitly requested passes")
+    p.add_argument("--send-mode", choices=("steady", "burst"), default="steady", help="steady: one pass spaced by pass-interval; burst: short consecutive batches followed by a long measured cooldown")
+    p.add_argument("--batch-size", type=int, default=DEFAULT_BATCH_SIZE, help="burst mode passes per batch (default 8, below observed 9-success boundary)")
+    p.add_argument("--batch-cooldown", type=float, default=DEFAULT_BATCH_COOLDOWN_SECONDS, help="burst mode seconds after a full batch (default 65)")
+    p.add_argument("--rate-limit-cooldown", type=float, default=DEFAULT_RATE_LIMIT_COOLDOWN_SECONDS, help="seconds to wait after HTTP 429 before retrying the pending pass (default 65)")
+    p.add_argument("--max-rate-limit-retries", type=int, default=DEFAULT_MAX_RATE_LIMIT_RETRIES, help="bounded auto-waits after HTTP 429 per run (0..10, default 3; 0 restores immediate stop)")
     p.add_argument("--json", action="store_true", help="print machine-readable sanitized JSON")
 
     cap = sub.add_parser(
@@ -101,6 +113,14 @@ def build_parser() -> argparse.ArgumentParser:
     cap.add_argument("--launch-game", action="store_true", help="also request Steam to launch Helldivers 2")
     cap.add_argument("--listen-ip", help="explicit non-loopback local IPv4 to bind (default: route address)")
     cap.add_argument("--crl-port", type=int, help="explicit loopback CRL port (default: auto from 8080/18080/...)")
+    cap.add_argument("--save-token", action="store_true", help="also save the captured token in the per-user DPAPI-encrypted vault for later probe/reuse")
+    tok = sub.add_parser("token", help="manage the optional DPAPI-encrypted local session-token vault")
+    tok.add_argument("action", choices=("save", "probe", "delete", "status"))
+    tok.add_argument("--token-file", help="plaintext token to import with action=save")
+    tok.add_argument("--exe", help="helldivers2.exe for signed probe (auto-detected if omitted)")
+    tok.add_argument("--keyblock-file", help="explicit keyblock for signed probe")
+    tok.add_argument("--timeout", type=float, default=20.0)
+    tok.add_argument("--json", action="store_true")
     sub.add_parser("cleanup", help="restore hosts/local CA from an interrupted capture; keep firewall rules")
     return ap
 
@@ -135,7 +155,10 @@ def _write_report(report: dict, path: str | Path) -> Path:
 
 
 def _print_plan(plan: dict) -> None:
-    print("mode       : DRY-RUN (no network connection)")
+    if plan.get("saved_token_probe"):
+        print("mode       : DRY-RUN (liveness probe only; no reward request sent)")
+    else:
+        print("mode       : DRY-RUN (no network connection)")
     print(f"request    : {plan['method']} https://{plan['host']}{plan['path']}")
     print(f"token      : {plan['token_masked']}")
     print(f"key_id     : {plan['key_id']}")
@@ -143,15 +166,19 @@ def _print_plan(plan: dict) -> None:
     print(f"keyblock   : {plan['keyblock_bytes']} bytes loaded (value not displayed)")
     print(f"reward     : selected mixId {plan.get('reward_mix_id')} (one reward type per pass)")
     print(f"activities : {len(plan['activities'])} -> " + ", ".join(str(x) for x in plan["activities"]))
-    print(
-        f"passes     : {plan['passes_requested']} sequential; "
-        f"cooldown between rewarded passes: {plan['pass_interval_seconds']:g}s"
-    )
+    if plan.get('send_mode') == 'burst':
+        print(f"send mode  : burst; batch_size={plan.get('batch_size')}, batch_cooldown={plan.get('batch_cooldown_seconds'):g}s (no intra-batch pause)")
+    else:
+        print(f"send mode  : steady; cooldown between rewarded passes: {plan['pass_interval_seconds']:g}s")
+    if plan.get("max_rate_limit_retries", 0) == 0:
+        print("429 policy : immediate stop (max 0 waits/run)")
+    else:
+        print(f"429 policy : wait {plan.get('rate_limit_cooldown_seconds'):g}s and retry pending pass, max {plan.get('max_rate_limit_retries')} waits/run")
     for index, activity_id in enumerate(plan["activities"], 1):
         print(f"  [{index}] POST {plan['path']}  activityId32={activity_id}")
     print(
-        f"This plan will send at most {plan['max_requests']} requests sequentially across "
-        f"{plan['passes_requested']} pass(es), stopping on first failure, empty rewards or HTTP 429."
+        f"This plan targets {plan['max_requests']} rewarded requests across {plan['passes_requested']} pass(es). "
+        "Only HTTP 429 may be waited on and retried (bounded); other failures stop immediately."
     )
     print("DRY-RUN: nothing was sent. Add --confirm-send to perform this plan.")
 
@@ -165,11 +192,15 @@ def _print_report(report: dict) -> None:
         f"passes     : {report.get('passes_completed', 1 if report.get('ok') else 0)}/"
         f"{report.get('passes_requested', 1)} completed"
     )
-    print(f"requests   : {report['requests_sent']}/{report['activity_total']} sent")
+    succeeded = report.get("requests_succeeded")
+    if succeeded is None:
+        succeeded = sum(1 for item in report.get("activities", []) if item.get("rewarded"))
+    print(f"requests   : {report['requests_sent']} HTTP attempt(s) (incl. 429); {succeeded}/{report['activity_total']} targeted rewarded requests succeeded")
     for index, item in enumerate(report["activities"], 1):
         pass_tag = f" pass={item.get('pass_index')}" if report.get("passes_requested", 1) > 1 else ""
+        attempt_tag = f" attempt={item.get('attempt', 1)}"
         line = (
-            f"[{index}]{pass_tag} activityId32={item['activity_id']} status={item['status']} "
+            f"[{index}]{pass_tag}{attempt_tag} activityId32={item['activity_id']} status={item['status']} "
             f"HashStatus={item['hash_status']} accepted={item['accepted']} rewarded={item['rewarded']}"
         )
         print(line)
@@ -183,15 +214,18 @@ def _print_report(report: dict) -> None:
         if item.get("retry_after"):
             print(f"    retry_after: {item['retry_after']}")
     if report.get("rate_limited"):
-        print("rate_limit : HTTP 429 observed; stopped immediately without retry")
+        print(f"rate_limit : HTTP 429 observed {report.get('rate_limit_events', 0)} time(s); completed bounded wait(s) {report.get('rate_limit_waits', 0)}; retry limit {report.get('max_rate_limit_retries', 0)}")
+    if report.get("send_mode") == "burst":
+        print(f"send mode  : burst; batch_size={report.get('batch_size')}, batch_cooldown={report.get('batch_cooldown_seconds'):g}s")
     if report["stopped_reason"]:
-        print(f"stopped    : {report['stopped_reason']} (no retry or further requests)")
+        print(f"stopped    : {report['stopped_reason']}")
     print(f"result     : ok={report['ok']}")
 
 
 def _cmd_redeem(args) -> int:
+    saved_probe = None
     try:
-        token = read_session_token(args.token_file)
+        token = token_store.load_token() if args.saved_token else read_session_token(args.token_file)
         keyblock = _resolve_keyblock(args)
         selected_activity = activity_for_reward_mix(args.mix_id)
         selected_activities = (selected_activity,)
@@ -200,7 +234,19 @@ def _cmd_redeem(args) -> int:
             activities=selected_activities, timeout=args.timeout, delay=args.delay,
             passes=args.passes, pass_interval=args.pass_interval,
         )
-    except (OSError, ClientError, KeyblockError, SigningError) as exc:
+        validate_send_policy(
+            send_mode=args.send_mode, batch_size=args.batch_size, batch_cooldown=args.batch_cooldown,
+            rate_limit_cooldown=args.rate_limit_cooldown, max_rate_limit_retries=args.max_rate_limit_retries,
+        )
+        if args.saved_token:
+            saved_probe = probe_token(token=token, keyblock=keyblock, ua=args.ua, key_id=args.key_id, timeout=args.timeout)
+            if saved_probe["state"] != "valid":
+                message = "saved token is invalid or superseded by a new login; capture again" if saved_probe["state"] == "invalid" else "saved token liveness could not be confirmed (transient network/HTTP); not treating it as invalid or sending rewards"
+                print(f"error: {message} (status={saved_probe.get('status')})", file=sys.stderr)
+                return 1 if saved_probe["state"] == "invalid" else 2
+            if not args.json:
+                print(f"saved token liveness: valid (HTTP 200, sha8={token_sha8(token)})", flush=True)
+    except (OSError, ClientError, KeyblockError, SigningError, token_store.TokenStoreError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
 
@@ -218,7 +264,12 @@ def _cmd_redeem(args) -> int:
             "activities": list(selected_activities),
             "passes_requested": args.passes,
             "pass_interval_seconds": float(args.pass_interval),
+            "send_mode": args.send_mode, "batch_size": args.batch_size if args.send_mode == "burst" else None,
+            "batch_cooldown_seconds": float(args.batch_cooldown) if args.send_mode == "burst" else None,
+            "rate_limit_cooldown_seconds": float(args.rate_limit_cooldown), "max_rate_limit_retries": args.max_rate_limit_retries,
             "max_requests": len(selected_activities) * args.passes,
+            "max_http_attempts_without_429": len(selected_activities) * args.passes + args.max_rate_limit_retries,
+            "saved_token_probe": saved_probe,
         }
         if args.json:
             print(json.dumps(plan, ensure_ascii=False, indent=2))
@@ -227,31 +278,35 @@ def _cmd_redeem(args) -> int:
         return 0
 
     if not args.json:
-        if args.passes == 1:
-            intro = (
-                f"Sending one pass now: at most 1 signed ActivityV2 POST for selected reward mixId {args.mix_id} "
-                f"(activity {selected_activity}); no other reward type is sent; no retry; stops on first non-rewarded result."
-            )
-        else:
-            intro = (
-                f"Sending {args.passes} sequential passes with the same session token: one signed ActivityV2 POST per pass "
-                f"for selected reward mixId {args.mix_id} (activity {selected_activity}), at most {args.passes} requests total; "
-                f"{args.pass_interval:g}s cooldown after each fully rewarded pass; "
-                "stops on the first failure, empty rewards or HTTP 429; no retry."
-            )
+        mode_text = (f"burst mode: batches of up to {args.batch_size} passes back-to-back, {args.batch_cooldown:g}s cooldown after each full batch" if args.send_mode == "burst" else f"steady mode: {args.pass_interval:g}s cooldown between rewarded passes")
+        retry_text = ("HTTP 429 stops immediately (max 0 waits/run)." if args.max_rate_limit_retries == 0 else f"HTTP 429 waits {args.rate_limit_cooldown:g}s and retries the pending pass (max {args.max_rate_limit_retries} waits/run).")
+        intro = (f"Sending {args.passes} sequential pass(es) with the same session token: one signed ActivityV2 POST per pass for selected reward mixId {args.mix_id} (activity {selected_activity}); {mode_text}. " + retry_text + " Other failures stop.")
         print(intro, flush=True)
-        if args.passes > 1 and args.pass_interval < DEFAULT_PASS_INTERVAL_SECONDS:
-            print(
-                f"warning: pass cooldown {args.pass_interval:g}s is below the measured-safe default "
-                f"{DEFAULT_PASS_INTERVAL_SECONDS:g}s; HTTP 429 is more likely. A 429 stops the run immediately.",
-                flush=True,
-            )
-    report = redeem_passes(
-        token=token, keyblock=keyblock, ua=args.ua, key_id=args.key_id,
-        timeout=args.timeout, delay=args.delay,
-        passes=args.passes, pass_interval=args.pass_interval,
-        reward_mix_id=args.mix_id,
-    )
+        if args.send_mode == "steady" and args.passes > 1 and args.pass_interval < DEFAULT_PASS_INTERVAL_SECONDS:
+            print(f"warning: pass cooldown {args.pass_interval:g}s is below the measured-safe default {DEFAULT_PASS_INTERVAL_SECONDS:g}s; HTTP 429 is more likely.", flush=True)
+        if args.send_mode == "burst" and args.batch_cooldown < 60:
+            print(f"warning: batch cooldown {args.batch_cooldown:g}s is below the observed full-recovery range (~58-60s); risk of 429/partial recovery.", flush=True)
+    def _cli_progress(event: dict) -> None:
+        if args.json: return
+        if event.get("event") == "cooldown":
+            if event.get("kind") == "rate_limit":
+                print(f"[429] pass {event['pass_index']}: waiting {event['waited_seconds']:g}s before bounded retry", flush=True)
+            else:
+                print(f"[burst] completed {event['completed_passes']} pass(es): waiting {event['waited_seconds']:g}s before pass {event['next_pass_index']}", flush=True)
+        elif event.get("event") == "resume" and event.get("kind") == "batch":
+            print(f"[burst] resuming at pass {event['next_pass_index']}", flush=True)
+    try:
+        report = redeem_passes(
+            token=token, keyblock=keyblock, ua=args.ua, key_id=args.key_id,
+            timeout=args.timeout, delay=args.delay,
+            passes=args.passes, pass_interval=args.pass_interval,
+            reward_mix_id=args.mix_id, send_mode=args.send_mode, batch_size=args.batch_size,
+            batch_cooldown=args.batch_cooldown, rate_limit_cooldown=args.rate_limit_cooldown,
+            max_rate_limit_retries=args.max_rate_limit_retries, progress=_cli_progress,
+        )
+    except ClientError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
     out_fp = None
     if args.out:
         try:
@@ -264,10 +319,10 @@ def _cmd_redeem(args) -> int:
         _print_report(report)
         if out_fp:
             print(f"sanitized report: {out_fp}")
-        if args.passes == 1:
-            print("One pass finished; this program will not retry or continue.")
+        if report["ok"]:
+            print("Requested work finished and was rewarded.")
         else:
-            print("Requested passes finished; this program will not retry or continue.")
+            print(f"Run ended without completing the plan: {report['stopped_reason']}.")
     return 0 if report["ok"] else 1
 
 
@@ -285,10 +340,16 @@ def _cmd_capture(args) -> int:
     except (CaptureError, ElevationError, OSError, CertificateError, KeyblockError) as exc:
         print(f"capture failed: {exc}", file=sys.stderr)
         return 1
-    print(
-        f"[capture] session token saved (not displayed): {saved}  "
-        f"sha8={token_sha8(token)}, length=36"
-    )
+    vault_saved = False
+    if args.save_token:
+        try:
+            token_store.save_token(token); vault_saved = True
+        except token_store.TokenStoreError as exc:
+            print(f"capture succeeded but encrypted vault save failed: {exc}", file=sys.stderr)
+            return 1
+    print(f"[capture] session token saved (not displayed): {saved}  sha8={token_sha8(token)}, length=36")
+    if vault_saved:
+        print("[capture] token also saved in the per-user DPAPI-encrypted vault; reuse with `redeem --saved-token` (auto probe).")
     print(
         "[capture] Note: after hosts and CA trust were restored, the relay closed its listener and "
         f"drained existing game connections for up to {DEFAULT_DRAIN_SECONDS:g}s before stopping. "
@@ -300,6 +361,36 @@ def _cmd_capture(args) -> int:
     print(f'  python -m hd2bluecoin redeem --token-file "{saved}" --passes 5 --confirm-send')
     return 0
 
+
+def _cmd_token(args) -> int:
+    try:
+        if args.action == "save":
+            if not args.token_file:
+                print("error: token save requires --token-file", file=sys.stderr); return 2
+            token_store.save_token(read_session_token(args.token_file))
+            meta = token_store.vault_metadata()
+            print("saved token encrypted with Windows DPAPI (current user)." + (f" sha8={meta.get('token_sha8')}" if meta.get('token_sha8') else ""))
+            print("the plaintext --token-file source was not removed; delete it separately when no longer needed.")
+            return 0
+        if args.action == "delete":
+            removed = token_store.delete_token()
+            print("saved token removed." if removed else "no saved token was present.")
+            return 0
+        meta = token_store.vault_metadata()
+        if args.action == "status":
+            print(json.dumps(meta, ensure_ascii=False) if args.json else ("saved token: present" + (f" (sha8={meta.get('token_sha8')}, saved_utc={meta.get('saved_utc')})" if meta.get('readable') else " but unreadable/unrecognized")) if meta.get('exists') else "no saved token.")
+            return 0
+        token = token_store.load_token(); keyblock = _resolve_keyblock(args)
+        result = probe_token(token=token, keyblock=keyblock, timeout=args.timeout)
+        if args.json:
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+        else:
+            print(f"saved token probe: {result['state']} (HTTP {result['status']}, sha8={result['token_sha8']}, elapsed={result['elapsed_seconds']}s)")
+            if result['state'] == 'invalid': print("The session is no longer valid (likely superseded by a new login). Capture again; do not send rewards with it.")
+            elif result['state'] == 'unknown': print("Liveness is unknown (transient network or unexpected HTTP status); this is not proof the token is invalid.")
+        return 0 if result['state'] == 'valid' else (1 if result['state'] == 'invalid' else 2)
+    except (OSError, ClientError, KeyblockError, SigningError, token_store.TokenStoreError) as exc:
+        print(f"error: {exc}", file=sys.stderr); return 2
 
 def _cmd_cleanup(_args) -> int:
     try:
@@ -324,6 +415,8 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_capture(args)
     if args.command == "cleanup":
         return _cmd_cleanup(args)
+    if args.command == "token":
+        return _cmd_token(args)
     if args.command == "redeem":
         return _cmd_redeem(args)
     raise AssertionError(f"unhandled command: {args.command}")

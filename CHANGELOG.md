@@ -2,6 +2,40 @@
 
 本项目遵循语义化版本风格的 `X.Y.Z[-alpha.N]`；新功能先进入 alpha，实机验证后转 rc，稳定后转正式版。
 
+## 0.5.0-alpha.1 — 2026-12-30
+
+### Added
+
+- **HTTP 429 可恢复且有界等待重试**：`redeem_passes()` 默认 `rate_limit_cooldown=65.0` 秒、`max_rate_limit_retries=3` 次等待/整次运行。收到 HTTP429 且预算未用尽时等待后重试**同一待完成轮**，每次重试重新生成随机字段、当前微秒ct并签名；预算用尽才停止（`stopped_reason="rate_limited"`、`rate_limit_exhausted=true`）。`max_rate_limit_retries=0` 恢复旧版“429即停”。其他非200、空奖励、非`SignatureValid`、网络错误仍不重试。等待支持取消事件，取消后不再重试。
+- **`burst` 短间隔连发后长等待模式**：`send_mode="burst"` 每轮仍只发所选单活动的一条POST；最多 `batch_size`（默认8，1–20）轮无批内停顿连续发送，每个满批后若仍有轮次则等 `batch_cooldown`（默认65秒，0–300），最后一批后不等。`steady` 保持轮间 `pass_interval`（默认25秒）。仅 burst 支持批参数；steady忽略。
+- **CLI 新参数**：`redeem --send-mode {steady,burst}`、`--batch-size`、`--batch-cooldown`、`--rate-limit-cooldown`、`--max-rate-limit-retries`；新参数在dry-run/确认/探活前校验。dry-run显示模式与429策略，确认时实时打印429等待/恢复和满批长冷却进度。
+- **显式选择的本机加密 token 保险库**：新模块 `hd2bluecoin/token_store.py`，Windows DPAPI当前用户范围。`save_token/load_token/vault_metadata/delete_token/default_vault_file`；默认路径 `%LOCALAPPDATA%\HD2BlueCoinCase\session_vault.dat`，测试环境变量 `HD2_BLUECOIN_VAULT_FILE` 覆盖。JSON仅version/protection/saved_utc/token_sha8/token_encrypted(base64 DPAPI blob)，无明文token；临时文件+fsync+`os.replace`原子保存，读取校验格式、DPAPI解密、UUID与sha8；错误泛化不回显秘密。GUI开始页默认关闭的复选框 opt-in；CLI `capture --save-token`、`token save --token-file`、`token status|delete`。CLI原有明文`--token-file`路径与文件不被删除。
+- **签名只读探活与复用**：`probe_token()` 以同一签名材料、 Authorization/session、ct、X-Signature、Key_ID发GET `/api/FriendsV2/FriendCode`，不保留响应正文；返回state/status/hash_status/elapsed/token_sha8等。仅HTTP200→`valid`；401/403→`invalid`；429/5xx/404/204/网络错误等→`unknown`，不当作失效。CLI `redeem --saved-token` 在打印计划或发送前自动探活，valid继续，invalid退出1、unknown退出2，两者均不发奖励；`--json`计划含无秘密的`saved_token_probe`。`token probe`退出码0/1/2。GUI仅当保险库存在时显示“复用已保存 token（先探活）”，工作线程加载解密+探活，valid才进预览；invalid/unknown回开始页提示；不调用任何奖励发送。
+- **报告/诊断字段**：`requests_sent`明确为实际HTTP尝试数（含429）；新增 `requests_succeeded`、`rate_limit_exhausted`、`rate_limit_events`、`rate_limit_waits`（完成的等待次数）、`rate_limit_cooldown_seconds`、`max_rate_limit_retries`、`send_mode`、`batch_size`、`batch_cooldown_seconds`、`cooldowns`（等待事件及waited），逐项新增`attempt`。仍保留`rate_limited`表示本次见过429。GUI诊断白名单保留新聚合字段与attempt，不导出token/密文/签名/请求正文。
+
+### Changed
+
+- 版本升至 `0.5.0-alpha.1`（`__init__.py`/`pyproject.toml`）。每轮只请求所选奖励的一条POST、抓取后关闭游戏提示、180秒排空、防火墙规则均保留。
+- GUI预演页新增发送模式下拉框、批量与批后冷却输入；确认框展示模式、每批大小、冷却、重试上限和风险警告；结果标题/摘要区分HTTP尝试、成功数与429恢复/耗尽；发送页/结果文案移除旧的“429立即停止”“未重试”矛盾。**单轮发送时也提供“停止后续轮次”**，可在429冷却等待中立即取消（修复初实现仅多轮有停止按钮的交互缺口）。
+- GUI默认steady传入`batch_size=None`时客户端忽略而非拒绝（修复初实现会导致真实GUI steady发送被策略校验阻断的问题）；CLI dry-run与真实发送共用`validate_send_policy()`，非法新参数退出2且不探测/不发送。
+- GUI显式加密保存成功时状态区分DPAPI副本与内存；保存失败仍保留本次内存会话并显示提示/诊断；返回开始页把opt-in复选框恢复默认关闭。已保存的保险库不随完成/关窗自动删除，需`token delete`或手动删除。
+
+### Security
+
+- 默认仍不把GUI token写入磁盘；只显式opt-in才写DPAPI密文。DPAPI保护当前Windows用户下的静态文件，**不防同用户恶意软件/内存抓取/主动泄露**，也不提供服务端吊销；关闭游戏不吊销token，新登录使旧token失效。保险库持续保留至删除/覆盖；明文CLI token文件仍需用户自行删除。
+- 探活只将401/403判失效；429/网络/其他意外状态一律`unknown`且阻止自动复用，避免凭一次瞬态错误误判并安全失败关闭。GUI/CLI日志与诊断不输出token或密文。
+
+### Validation
+
+- 离线unittest：**182项通过**（较alpha.2的135新增47项），`python -X utf8 -m compileall -q hd2bluecoin tests`与`git diff --check`通过。新增覆盖：429等待65秒后恢复同轮且payload/signature全新、整次运行预算、耗尽终止、0重试即停、跨轮预算共享、burst每满批等待且最后一批不等、少于批大小不等、steady仍按轮间、取消等待/单轮停止、非429错误即使有预算也不重试、进度事件、参数校验；探活GET路径/签名/方法/空body、200/401/403/429/404/500/204/网络分类、无token/正文泄露与输入校验；DPAPI真实往返与密文无明文、覆盖、删除、环境变量路径、损坏/截断/篡改/不支持格式失败关闭、错误不回显；CLI dry-run/确认新kwargs/实时进度/退出码、`--saved-token` valid/invalid/unknown及无发送、`token save|status|probe|delete`、capture opt-in/失败、真实临时vault CLI往返；GUI模式确认/kwargs/无效设置阻断、单轮停止按钮与实时事件、保存成功/失败、复用按钮仅存在时显示、valid→preview→显式确认、invalid/unknown不发送、加载失败泛化、脱敏诊断。
+- 真实Windows DPAPI（当前环境）使用临时目录和合成UUID完成保存→状态→读取→删除；文件不含明文token/base64原文/hex原文。**探活仅离线mock opener，未访问真实线上接口；没有用真实token或真实账号测试本版新发送策略、GUI路径或冻结程序。**
+
+### Limits / build status
+
+- 默认65秒/8条/最多3次等待基于此前单账号、单活动、顺序请求的实测留余量（9是失败边界，完整恢复约58–60秒），不是服务端承诺或安全配额；跨账号、跨活动、并发、长期行为未验证。不存在无限重试；用户可显式降低冷却/提高重试上限（最高10），风险自负。
+- GUI固定使用默认65秒冷却与3次等待上限，可在界面配置轮数、模式、批量与批后冷却；更细的429冷却/重试上限目前仅CLI参数。
+- 冻结便携构建、CI与GitHub预发布结果在构建/发布完成后另记。
+
 ## 0.4.0-alpha.2 — 2026-12-30
 
 ### Added

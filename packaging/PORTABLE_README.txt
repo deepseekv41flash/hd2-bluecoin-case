@@ -26,18 +26,19 @@ HD2 BlueCoin Case — Windows x64 便携版
    登录你自己的测试账号并进入游戏/大厅，等待工具自动取得会话。
 5. 抓到 token 的瞬间会显示：token已获取，现在可以关闭游戏，但是重新登录需要重新获取token。
    此时可以正常退出游戏，现有连接关闭后恢复通常更快；发送完成前不要重新登录，重新登录后需重新抓取。
-   若继续留在游戏里，恢复阶段最多需等 180 秒让旧连接结束。恢复后显示 hosts 已还原、临时 CA 已移除、本地中继已排空并停止，随后自动进入预演页（不联网）；核对奖励类型、轮数、轮间冷却与规则。
+   若继续留在游戏里，恢复阶段最多需等 180 秒让旧连接结束。恢复后显示 hosts 已还原、临时 CA 已移除、本地中继已排空并停止，随后自动进入预演页（不联网）。
+   开始页的“抓取成功后加密保存 token 到本地”复选框默认不勾选：默认 token 只留在进程内存；只有主动勾选时，抓到后才另存到当前 Windows 用户的 DPAPI 加密保险库（用于之后探活复用）。
 6. 预演页“奖励类型（单选）”下拉框每轮只选一种奖励：默认超级货币
    （mixId 2254107389 → 活动 2140130854），也可选奖章余额（1276729503）、
    奖章累计总数（2398121714，与奖章余额是同一活动，服务器同时返回两项）或
    申购点（3608481516 → 活动 1967761220）。每轮只发所选奖励的一条签名 POST，
-   不会同时发送其他奖励。默认 1 轮、轮间冷却 25 秒；可在预演页把轮数设为
-   1–20、冷却设为 0–300 秒，复用同一次抓取的会话连续发送。点击“确认发送
-   （按上方轮数）”后还需在确认框再次确认；确认框会显示所选 mixId/活动、
-   总请求数、冷却合计和低于默认冷却的限流风险。
-7. 逐项结果含轮次与 HTTP/HashStatus/rewards。任何失败、空奖励或 HTTP 429 会立即
-   停止全部后续轮次，不自动重试；多轮发送中可点“停止后续轮次”。查看结果后点击
-   “完成”。会话 token 只保存在本程序内存中，不写入磁盘。
+   不会同时发送其他奖励。轮数设为 1–20；发送模式可选“稳妥间隔”（默认，每轮成功后等 25 秒）
+   或“短间隔连发后长等待”（每批默认 8 条连续发、批后冷却默认 65 秒，可在界面改批大小和批后冷却；最后一批不等）。
+   点“确认发送（按上方轮数）”后还需在确认框再次确认；确认框会写明所选 mixId/活动、模式、每批大小、冷却和轮数。
+   默认 HTTP 429 会冷却 65 秒后重试同一待完成轮，整次运行最多等 3 次；重试预算用尽才停。其他失败、空奖励仍立即停，不重试。
+7. 发送中状态会实时显示“429冷却后重试第几轮”或“已完成一批，长冷却”，并始终有“停止后续轮次”按钮（单轮也可以停止冷却等待）。
+   结果页逐项显示轮次、实际HTTP尝试（含429）、成功数、HTTP/HashStatus/奖励与最终原因；429恢复会注明等待重试次数。查看后点“完成”会清除内存会话。
+   默认不把 token 写入磁盘；只有抓取开始页显式勾选“抓取成功后加密保存 token 到本地”时，才额外写入 %LOCALAPPDATA%\HD2BlueCoinCase\session_vault.dat。该保险库不随完成/关窗删除，可用命令行 token delete 或手动删除文件；它受当前 Windows 用户 DPAPI 保护，但不能防御同用户恶意软件，也不是服务端吊销。
 “清理残留”始终可用：如果抓取中断、超时或异常，点击它来还原 hosts、
 移除临时 CA 并停止本地服务。清理验证完成前不要强制结束程序。
 “诊断”区域可查看日志，并可“保存脱敏诊断…”为 JSON 文件。导出默认不含
@@ -63,8 +64,9 @@ token、X-Signature、请求字段、账号 ID、原始响应或 keyblock。
 • 当前构建面向 build 47662 的签名材料布局；游戏更新后可能报“不兼容”。
 • 本构建未做代码签名。Windows SmartScreen 或安全软件可能提示未知发布者；
   请只从项目官方仓库的 Releases 获取，并用 SHA256SUMS.txt 核对校验值。
-• 0.4.0-alpha.2：在 alpha.1 每轮单选奖励基础上，抓到 token 后增加可关闭游戏提示；已通过离线测试与冻结离线冒烟，尚未进行真实发送实机验证。
-• 0.4.0-alpha.1 改为每轮单选奖励（历史预发布）。
+• 0.5.0-alpha.1：新增 HTTP429 有界等待重试（默认等65秒、整次运行最多3次；0次恢复即停）、稳妥间隔 / burst 短间隔连发后长等待（默认每批8条、批后65秒），以及显式选择的 Windows DPAPI token 保险库、签名只读探活与复用（CLI/GUI）。已通过182项离线测试、真实DPAPI本机临时路径往返与冻结离线冒烟；尚未对新发送策略/线上探活/保险库复用做真实账号产品级live。
+• 0.4.0-alpha.2：GUI 抓到 token 后显示可关闭游戏提示；发送默认仍当时为429即停（历史）。
+• 0.4.0-alpha.1：每轮单选奖励mixId（历史）。
 • 0.3.0-rc.2 冻结实机历史记录（旧版每轮三条；自有测试号，用户授权；ZIP 未签名）：解压到此前无规则的全新路径，
   CLI 与 GUI 分别仅在监听前获得自己的最小规则（各自 exe、入站 TCP 443、组 HD2 BlueCoin Case）；
   全机原 22 条旧路径自动询问规则没有新增。冻结 CLI capture exit 0：waited=181.525s、
@@ -86,15 +88,20 @@ token、X-Signature、请求字段、账号 ID、原始响应或 keyblock。
 在本文件夹打开终端（PowerShell）：
 
   .\hd2-bluecoin.exe --version
-  .\hd2-bluecoin.exe redeem --token-file <私有 token 文件> --json      # 默认预演，不联网
+  .\hd2-bluecoin.exe redeem --token-file <私有 token 文件> --json      # 默认预演，不发送奖励
   .\hd2-bluecoin.exe capture --out <仓外私有 token 文件> --launch-game --timeout 180
-  .\hd2-bluecoin.exe redeem --token-file <同上> --confirm-send --out <仓外私有报告.json>   # 默认单选超级货币 1 条
-  .\hd2-bluecoin.exe redeem --token-file <同上> --mix-id 1276729503 --confirm-send   # 单选奖章活动 1 条
-  .\hd2-bluecoin.exe redeem --token-file <同上> --mix-id 3608481516 --passes 3 --confirm-send   # 每轮 1 条申购点，默认冷却 25s
+  .\hd2-bluecoin.exe redeem --token-file <同上> --confirm-send --out <仓外私有报告.json>   # 默认单选超级货币1条，steady；429默认等65s最多重试3次
+  .\hd2-bluecoin.exe redeem --token-file <同上> --mix-id 3608481516 --passes 3 --confirm-send   # 稳妥模式每轮1条，轮间25s
+  .\hd2-bluecoin.exe redeem --token-file <同上> --passes 5 --send-mode burst --batch-size 2 --batch-cooldown 65 --confirm-send   # 每批2条，满批后等65s
+  .\hd2-bluecoin.exe redeem --token-file <同上> --passes 5 --max-rate-limit-retries 0 --confirm-send   # 显式恢复429立即停止
+  .\hd2-bluecoin.exe capture --out <同上> --launch-game --save-token   # 额外写入显式选择的DPAPI保险库
+  .\hd2-bluecoin.exe token status
+  .\hd2-bluecoin.exe redeem --saved-token --confirm-send   # 先只读探活；valid才继续，invalid/unknown不发奖励
+  .\hd2-bluecoin.exe token delete
   .\hd2-bluecoin.exe cleanup
 
-高级参数与失败分类见 README.md。CLI 不会自动删除它写出的 token 文件：
-实机验证后请自行删除私有 token 与私有报告。
+高级参数与失败分类见 README.md。CLI 不会自动删除它写出的明文 token 文件；如显式保存过保险库，用 token delete 删除。
+token status 只显示非秘密元数据；token probe 是签名只读 GET 探活（valid=0 / invalid=1 / unknown=2，不显示token）。未知网络/HTTP状态不当作失效，也不会自动发送奖励。
 
 项目与许可是什么
 ----------------

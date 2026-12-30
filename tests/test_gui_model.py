@@ -189,15 +189,15 @@ class ErrorTranslationTests(unittest.TestCase):
 
     def test_stopped_reason_summary(self) -> None:
         ok = {"stopped_reason": None, "activities": []}
-        self.assertIn("本次发送的 1 条请求均被服务器接受", gm.describe_stopped_reason(ok))
+        self.assertIn("本次计划所需的 1 条请求最终均被服务器接受", gm.describe_stopped_reason(ok))
         one = {"stopped_reason": None, "passes_requested": 1, "passes_completed": 1,
                "requests_sent": 1, "activity_total": 1, "activities": [{"activity_id": 2140130854}]}
-        self.assertIn("本次发送的 1 条请求均被服务器接受", gm.describe_stopped_reason(one))
+        self.assertIn("本次计划所需的 1 条请求最终均被服务器接受", gm.describe_stopped_reason(one))
         report = {"stopped_reason": "no_rewards", "activities": [{"activity_id": 170839374, "status": 200, "accepted": True, "rewarded": False}]}
         text = gm.describe_stopped_reason(report)
         self.assertIn("没有奖励", text)
         self.assertIn("170839374", text)
-        self.assertIn("不会自动发送剩余活动", text)
+        self.assertIn("剩余请求不会自动发送", text)
 
     def test_parse_send_plan_bounds_and_messages(self) -> None:
         self.assertEqual(gm.parse_send_plan(" 1 ", "5"), (1, 5.0))
@@ -207,6 +207,117 @@ class ErrorTranslationTests(unittest.TestCase):
             with self.subTest(passes=passes_text, interval=interval_text):
                 with self.assertRaises(ValueError):
                     gm.parse_send_plan(str(passes_text), str(interval_text))
+
+    def test_parse_mode_send_plan_steady_burst_labels_and_validation(self) -> None:
+        from hd2bluecoin import gui
+        steady_label = dict(gui.SEND_MODE_OPTIONS)["steady"]
+        burst_label = dict(gui.SEND_MODE_OPTIONS)["burst"]
+        self.assertEqual(
+            gm.parse_mode_send_plan(steady_label, "5", "25", "not-used", "not-used"),
+            {"mode": "steady", "passes": 5, "pass_interval": 25.0, "batch_size": None, "batch_cooldown": None},
+        )
+        self.assertEqual(
+            gm.parse_mode_send_plan(burst_label, "5", "25", "2", "65.5"),
+            {"mode": "burst", "passes": 5, "pass_interval": 25.0, "batch_size": 2, "batch_cooldown": 65.5},
+        )
+        self.assertEqual(gm.parse_mode_send_plan("burst", "20", "0", "20", "300")["batch_size"], 20)
+        for mode in (None, "", "fast", "STORM"):
+            with self.subTest(bad_mode=mode):
+                with self.assertRaises(ValueError):
+                    gm.parse_mode_send_plan(mode, "1", "25", "8", "65")
+        for batch_size in ("0", "21", "-1", "1.5", "x", "", "nan"):
+            with self.subTest(batch_size=batch_size):
+                with self.assertRaises(ValueError):
+                    gm.parse_mode_send_plan("burst", "5", "25", batch_size, "65")
+        for cooldown in ("-0.1", "300.1", "nan", "inf", "x", ""):
+            with self.subTest(cooldown=cooldown):
+                with self.assertRaises(ValueError):
+                    gm.parse_mode_send_plan("burst", "5", "25", "8", cooldown)
+        for passes, interval in (("0", "25"), ("21", "25"), ("1", "-1"), ("1", "301"), ("x", "25"), ("1", "nan")):
+            with self.subTest(passes=passes, interval=interval):
+                with self.assertRaises(ValueError):
+                    gm.parse_mode_send_plan("burst", passes, interval, "8", "65")
+
+    def test_recovered_429_is_described_as_bounded_retry_not_immediate_stop(self) -> None:
+        hint = gm.activity_failure_hint({"status": 429, "accepted": False})
+        self.assertIn("默认会等待约65秒", hint)
+        self.assertNotIn("不重试", hint)
+        success = {
+            "ok": True, "stopped_reason": None, "passes_requested": 3, "passes_completed": 3,
+            "requests_sent": 4, "requests_succeeded": 3, "activity_total": 3,
+            "rate_limited": True, "rate_limit_events": 1, "rate_limit_waits": 1,
+            "activities": [{"activity_id": 2140130854, "status": 200, "accepted": True, "rewarded": True}],
+        }
+        text = gm.describe_stopped_reason(success)
+        self.assertIn("3 轮全部完成", text)
+        self.assertIn("最终均被服务器接受", text)
+        self.assertIn("HTTP 429 共 1 次", text)
+        self.assertIn("等待重试 1 次后完成", text)
+        single = dict(success, passes_requested=1, passes_completed=1, requests_sent=2, requests_succeeded=1, activity_total=1)
+        single_text = gm.describe_stopped_reason(single)
+        self.assertIn("本次计划所需的 1 条请求最终均被服务器接受", single_text)
+        self.assertIn("HTTP 429 共 1 次", single_text)
+
+    def test_exhausted_or_later_failure_summary_counts_prior_429_retries(self) -> None:
+        last = {"activity_id": 2140130854, "status": 429, "accepted": False, "rewarded": False, "retry_after": "12"}
+        exhausted = {
+            "ok": False, "stopped_reason": "rate_limited", "rate_limit_exhausted": True,
+            "passes_requested": 3, "passes_completed": 1, "requests_sent": 5, "requests_succeeded": 1,
+            "activity_total": 3, "rate_limited": True, "rate_limit_events": 4, "rate_limit_waits": 3,
+            "max_rate_limit_retries": 3, "activities": [last],
+        }
+        text = gm.describe_stopped_reason(exhausted)
+        self.assertIn("1/3", text)
+        self.assertIn("触发服务器限流（HTTP 429）", text)
+        self.assertIn("完成自动等待重试 3 次", text)
+        self.assertIn("Retry-After：12", text)
+        self.assertIn("后续轮次已停止", text)
+        self.assertNotIn("没有重试", text)
+        self.assertNotIn("未通过签名验证", text)
+        zero = {**exhausted, "rate_limit_events": 1, "rate_limit_waits": 0, "max_rate_limit_retries": 0}
+        zero_text = gm.describe_stopped_reason(zero)
+        self.assertIn("完成自动等待重试 0 次", zero_text)
+        later = {
+            "ok": False, "stopped_reason": "not_accepted", "rate_limited": True,
+            "passes_requested": 2, "passes_completed": 1, "requests_sent": 3, "requests_succeeded": 1,
+            "rate_limit_events": 1, "rate_limit_waits": 1,
+            "activities": [{"activity_id": 2140130854, "status": 422, "accepted": False, "rewarded": False}],
+        }
+        later_text = gm.describe_stopped_reason(later)
+        self.assertIn("未通过签名验证", later_text)
+        self.assertIn("完成自动等待重试 1 次", later_text)
+        self.assertNotIn("没有重试", later_text)
+        cancelled = {
+            "ok": False, "stopped_reason": "cancelled", "cancelled": True, "rate_limited": True,
+            "passes_requested": 4, "passes_completed": 1, "requests_sent": 2, "requests_succeeded": 1,
+            "rate_limit_events": 1, "rate_limit_waits": 1,
+            "activities": [{"activity_id": 2140130854, "status": 200, "accepted": True, "rewarded": True}],
+        }
+        cancelled_text = gm.describe_stopped_reason(cancelled)
+        self.assertIn("已按请求停止", cancelled_text)
+        self.assertIn("完成自动等待重试 1 次", cancelled_text)
+        self.assertNotIn("没有重试", cancelled_text)
+
+    def test_sanitize_report_preserves_retry_and_burst_aggregates(self) -> None:
+        report = {
+            "ok": True, "passes_requested": 5, "passes_completed": 5, "requests_sent": 6,
+            "requests_succeeded": 5, "activity_total": 5, "send_mode": "burst", "batch_size": 2,
+            "batch_cooldown_seconds": 65.0, "rate_limited": True, "rate_limit_events": 1,
+            "rate_limit_waits": 1, "rate_limit_cooldown_seconds": 65.0, "max_rate_limit_retries": 3,
+            "rate_limit_exhausted": False, "cooldowns": [{"kind": "rate_limit", "waited": True}],
+            "activities": [{"activity_id": 2140130854, "pass_index": 1, "attempt": 2, "status": 200,
+                            "accepted": True, "rewarded": True, "x_signature": "secret", "request_payload": {"x": 1}}],
+        }
+        out = gm.sanitize_report(report, token=TOKEN)
+        assert out is not None
+        for key in ("send_mode", "batch_size", "batch_cooldown_seconds", "requests_succeeded",
+                    "rate_limit_exhausted", "rate_limit_events", "rate_limit_waits",
+                    "rate_limit_cooldown_seconds", "max_rate_limit_retries"):
+            self.assertEqual(out[key], report[key], key)
+        self.assertEqual(out["activities"][0]["attempt"], 2)
+        text = json.dumps(out)
+        self.assertNotIn("secret", text)
+        self.assertNotIn("x_signature", text)
 
     def test_multi_pass_stop_summary_for_429_and_cancel(self) -> None:
         limited = {
