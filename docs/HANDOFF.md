@@ -36,7 +36,9 @@
 
 ### 构建与发布记录
 
-（待干净树构建后补记commit、大小/SHA-256、CI与Release API核对；若未发布必须如实保留未发布状态。）
+- **构建/CI已完成**：从干净detached worktree commit`1f6a6ad60852c372e79fb7ab2d144830b90e1fec`运行`tools/build_portable.py`退出0；BUILD_INFO dirty=no、UTC2026-12-30T15:48:05.626432Z、Python3.13.9/PyInstaller6.16.0、unsigned、live_validated=no。构建内置182 tests OK；冻结smoke通过（默认/`burst`计划、合成UUID真实DPAPI保存→status→删除、非法输入、保护路径、helper、GUI初始化ready、ZIP解压）。功能提交CI run`52784355657` success。
+- **暂存资产**：portable `1a2460c3d27d4c387acb03568bbd44ff14c938b62572d17aceae8c20a4473ce4`（17,598,756 bytes，980 entries）；CLI-only `8f84af4b85fdf331172768388f118b8e0d7bf0a6af9db2cc0212153fb1845881`（15,256,618 bytes）；GUI-only `ba3e30fdd46fd25edc10d536ea1cc3a510a90d6b3b8e9155e6360e536f4861ab`（15,449,169 bytes）；各980 entries。资产暂存于仓库工作区外的私有发布目录；两分包分别解压smoke通过，SHA256SUMS 359 bytes digest`da3ca0d98ae8c35f7b52c105eae3ff360af1be07f92b7460cd981acdf493f4df`，三包sha256sum -c OK。暂存脚本首次写清单时的路径错误已修正（两包复制到暂存后哈希确认一致），不是包失败。
+- **发布/API核对**：实际`gh release create`与API资产校验结果随后追加到evidence §13.4；发布的是干净树commit`1f6a6ad`构建的包，后续文档提交只更新哈希/说明不改资产。历史alpha.2资产与记录不重写。
 
 ## 0.4.0-alpha.2 最新交接（2026-12-30，优先阅读）
 

@@ -517,4 +517,21 @@
 
 ### 13.4 冻结构建与发布
 
-本节在干净树构建、分包和发布完成后补充实际结果；任何未执行的live验证不会在此标记为通过。
+#### 13.4.1 干净树构建与冻结离线smoke
+
+- 通过 `git worktree add --detach <仓外私有临时目录> 1f6a6ad` 从功能/构建提交创建干净detached工作树，运行 `python -X utf8 tools/build_portable.py`，退出0（约3分钟），构建日志：版本0.5.0-alpha.1 → 内置unittest **Ran 182 tests / OK** → PyInstaller onedir → 冻结smoke → ZIP → 解压后smoke → BUILD OK。
+- `BUILD_INFO.txt`：version 0.5.0-alpha.1；git_commit `1f6a6ad60852c372e79fb7ab2d144830b90e1fec`；source_tree_dirty **no**；built_utc `2026-12-30T15:48:05.626432+00:00`；Python3.13.9 / PyInstaller6.16.0 / unsigned；`live_validated: no (offline smoke only for this frozen build)`。
+- **合并便携包**：`hd2-bluecoin-case-0.5.0-alpha.1-windows-x64-portable.zip`，980 entries、17,598,756 bytes，SHA-256 `1a2460c3d27d4c387acb03568bbd44ff14c938b62572d17aceae8c20a4473ce4`。冻结/解压smoke通过：`--version`=hd2-bluecoin 0.5.0-alpha.1；默认单奖励dry-run；新增burst dry-run字段全部符合（passes5/batch_size2/batch_cooldown60.0/pass_interval25.0/rate_limit_cooldown65.0/max_rate_limit_retries3/max_requests5/max_http_attempts_without_4298/activities[2140130854]/reward_mix_id2254107389）；合成token/keyblock未泄漏；非法输入退出2；受保护`--out`拒绝；CLI/GUI helper拒绝外部state；真实Tk GUI初始化 `system_level=ready`。
+- **新冻结DPAPI smoke**：合并/CLI-only冻结CLI对合成UUID执行`token save --token-file`→`token status --json`→`token delete`，使用临时`HD2_BLUECOIN_VAULT_FILE`；加密文件存在且不含明文token、含token_encrypted；status exists/readable=true且sha8与脚本计算的合成UUID摘要一致；删除后不存在；输出无明文token。脚本实际断言通过，未联网。GUI初始化把`HD2_BLUECOIN_VAULT_FILE`隔离到临时路径，未读写用户真实保险库。
+
+#### 13.4.2 发布分包与清单（仓外私有暂存）
+
+- 从同一已验证便携目录派生：CLI-only只省去GUI exe并加`EDITION.txt`；GUI-only只省去CLI exe并加`EDITION.txt`；没有重新编译。两ZIP分别重新解压执行smoke并打印`CLI smoke OK`/`GUI smoke OK`。私有脚本首次在写清单时因路径取错（未把两个分包复制到暂存目录）报FileNotFoundError；已从构建输出复制并用SHA-256确认逐字节一致，随后写清单并`sha256sum -c`全部OK；该错误属于仓外暂存脚本，不是产品/包smoke失败。
+- **GUI-only** `hd2-bluecoin-case-0.5.0-alpha.1-windows-x64-gui.zip`：980 entries、15,449,169 bytes、SHA-256 `ba3e30fdd46fd25edc10d536ea1cc3a510a90d6b3b8e9155e6360e536f4861ab`。真实Tk初始化 `app_version=0.5.0-alpha.1, phase=start, root_children=1, system_level=ready`；helper外部state拒绝。
+- **CLI-only** `hd2-bluecoin-case-0.5.0-alpha.1-windows-x64-cli.zip`：980 entries、15,256,618 bytes、SHA-256 `8f84af4b85fdf331172768388f118b8e0d7bf0a6af9db2cc0212153fb1845881`。解压smoke通过：version0.5.0-alpha.1；默认及burst dry-run；合成UUID真实DPAPI vault save/status/delete；protected-out拒绝。
+- **清单** `SHA256SUMS.txt` 359 bytes、SHA-256 `da3ca0d98ae8c35f7b52c105eae3ff360af1be07f92b7460cd981acdf493f4df`；三包本地暂存`sha256sum -c`全部OK。ZIP检查每包980个唯一entry、正确顶层目录，不含token/key/保险库文件或PENDING占位文本。
+
+#### 13.4.3 CI与发布（写入时状态）
+
+- 功能/构建提交`1f6a6ad`推送到main后，GitHub Actions `checks` run `52784355657`为success：windows job完成Unit tests、Compile all、Hygiene guard、Whitespace check（run URL https://github.com/deepseekv41flash/hd2-bluecoin-case/actions/runs/52784355657）。
+- 预发布发布与API逐资产核对在实际发布后追加。**冻结smoke只验证离线路径；未执行真实抓取、线上探活或新发送策略的live。**
