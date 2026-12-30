@@ -12,7 +12,7 @@
 
 ## 0.4.0-alpha.2 最新交接（2026-12-30，优先阅读）
 
-> 本段优先于下方 alpha.1/rc.2 记录。alpha.2 仅新增抓取提示并继承 alpha.1 单奖励发送；**未实现短间隔连发后长等待/重试模式**（该提议只做了是否合理的讨论，未写代码）。
+> 本段优先于下方 alpha.1/rc.2 记录。alpha.2 仅新增抓取提示并继承 alpha.1 单奖励发送；**未实现短间隔连发后长等待/重试模式**（只讨论并用仓外探针完成实测，产品代码未改；见下“限流恢复实测”）。
 
 ### 新功能：抓到 token 后可关闭游戏提示
 
@@ -26,7 +26,15 @@
 - 版本 `0.4.0-alpha.2`（`__init__.py`/`pyproject.toml`）。功能/构建提交 `a6ebbc511cbd846768d783ac270952c36da73f6a` 的 CI run `52772361870` success。独立全测首次遇既有 `RelayDrainTests` Windows 时序断言偶发失败一次，重跑135项 OK；随后干净树构建内置全测再次135项 OK（旧测试/代理未改，alpha.1亦记录过该旧问题）。
 - clean-tree 构建在仓外临时 worktree（commit `a6ebbc5`）执行 `python -X utf8 tools/build_portable.py` 退出0：135 tests OK、`frozen CLI --version: hd2-bluecoin 0.4.0-alpha.2`、`frozen GUI initialization ok (system_level=ready)`、ZIP/extract smoke OK。`BUILD_INFO`: version0.4.0-alpha.2、source_tree_dirty:no、built_utc2026-12-30T14:41:45Z、Python3.13.9/PyInstaller6.16.0/unsigned/live_validated:no。
 - 资产（仓外暂存，LF manifest `sha256sum -c`三包OK）：portable `2786360c…13961`（17,553,753 bytes，980 entries）；CLI-only `1ec0bb00…a8066`（15,231,486 bytes，980 entries）；GUI-only `074142c5…571b7`（15,419,716 bytes，980 entries）；`SHA256SUMS.txt` 359 bytes digest `bcb68d99…e32cb`。分包由同一已验证便携目录派生，仅省略另一入口并加 `EDITION.txt`，从ZIP解压通过离线 smoke。
-- 已发布 GitHub pre-release [v0.4.0-alpha.2](https://github.com/deepseekv41flash/hd2-bluecoin-case/releases/tag/v0.4.0-alpha.2)（target `4906930…890`，`isDraft=false/isPrerelease=true`，publishedAt `2026-12-30T14:48:10Z`）；发布正文为 `docs/releases/v0.4.0-alpha.2.md`，四资产均 uploaded，API 服务端 digest/字节数与本地暂存及发布说明逐一相等，完整表见 `docs/evidence.md` §10.6。alpha.2 新提示只经过离线 Tk 测试 + 冻结 GUI 初始化 smoke；未用真实抓包验证新增提示；alpha 单奖励发送未做真实奖励 live。alpha.1/rc.2 历史证据保留，新包必须解压到新的目录并启动新的 exe，旧运行窗口不会热更新。
+- 已发布 GitHub pre-release [v0.4.0-alpha.2](https://github.com/deepseekv41flash/hd2-bluecoin-case/releases/tag/v0.4.0-alpha.2)（target `4906930…890`，`isDraft=false/isPrerelease=true`，publishedAt `2026-12-30T14:48:10Z`）；发布正文为 `docs/releases/v0.4.0-alpha.2.md`，四资产均 uploaded，API 服务端 digest/字节数与本地暂存及发布说明逐一相等，完整表见 `docs/evidence.md` §10.6。alpha.2 新提示只经过离线 Tk 测试 + 冻结 GUI 初始化 smoke；未用冻结 alpha.2 GUI/CLI 对新增提示或真实奖励发送做 live。发布后已用当前源码 client 的仓外探针做过单活动真实发送，见下节。alpha.1/rc.2 历史证据保留，新包必须解压到新的目录并启动新的exe，旧运行窗口不会热更新。
+
+### 限流恢复实测（2026-12-30 23:01–23:07 HKT，发布后追加；不改产品）
+
+- 需求：实测此前未知的两点——到429并等冷却后能连续成功多少条、短间隔小批量后长等待反复多批是否可行。未写新产品模式；仓外私有聚合探针调用当前 `client.send_activity()`，固定单活动 `2140130854`（`2254107389×10`），顺序、无并发、同一自有测试号token、每条正常随机字段/签名。
+- 环境：fresh token由源码CLI抓取（sha8 `74f96a71`，仅仓外私有文件，实验后已删除）；抓取排空 `waited=181.778s graceful_closed=2 force_closed=0`；游戏在发送开始前已关闭且未重新登录，全部45成功请求均在无游戏进程时完成。探针输出只含状态/HashStatus/奖励/时间，核对不含 token/Authorization/X-Signature；系统 status ready、hosts/CA干净。
+- **容量恢复**：15:01:17–15:01:40Z baseline顺序burst，前9条200/SignatureValid/rewarded，第10条429（空body/无Retry-After/SignatureValid）；从429结束真实等75.000s，15:02:55–15:03:13Z再次**9条成功、第10条429**。
+- **反复多批**：从上述429结束等75s，15:04:28–15:04:41Z batch1 9/9成功；从batch1最后成功结束等75.001s，15:05:56–15:06:15Z batch2 9/9；再等75.001s，15:07:30–15:07:47Z batch3 9/9。**三批共27/27 HTTP200/SignatureValid/rewarded、0条429**（每批墙钟13.092/19.125/17.204s，仅网络耗时波动、无主动批内sleep）。
+- **总计/边界**：45条 rewarded（450数量仅报告观察到，不宣称余额持久化）、2条429均只为探测边界的第10条。证明75s冷却后容量恢复完整9条且3个主动批×9可反复成功；9仍是失败边界不是有安全余量的配额，仅一个测试号/token/活动/网络、约6.5min、无并发，最小冷却/长期或跨日未测。产品默认冷却/429即停/无自动续发不变。完整表见 `docs/evidence.md` §11，README/SECURITY/CHANGELOG已同步。
 
 ## 0.4.0-alpha.1 最新交接（2026-12-30，优先阅读）
 
