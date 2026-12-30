@@ -347,10 +347,11 @@ def _smoke_cli_redeem(cli: Path, workdir: Path, token_file: Path, block_file: Pa
         plan = json.loads(out)
     except Exception as exc:
         fail(f"frozen CLI dry-run output is not JSON: {exc}")
-    if plan.get("mode") != "dry-run" or plan.get("activities") != [2140130854, 170839374, 1967761220]:
-        fail("frozen CLI dry-run plan has unexpected content")
-    if plan.get("max_requests") != 3 or plan.get("keyblock_bytes") != 512:
-        fail("frozen CLI dry-run plan limits are unexpected")
+    if (plan.get("mode") != "dry-run" or plan.get("reward_mix_id") != 2254107389
+            or plan.get("activities") != [2140130854] or plan.get("activity_total") != 1):
+        fail("frozen CLI dry-run plan is not the default single-reward selection")
+    if plan.get("max_requests") != 1 or plan.get("keyblock_bytes") != 512:
+        fail("frozen CLI dry-run plan limits are not one request per default pass")
     combined = out + err
     if token in combined or block.hex() in combined:
         fail("frozen CLI dry-run leaked token or keyblock bytes")

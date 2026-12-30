@@ -4,7 +4,7 @@
 
 0.2.0 起，产品有两种形态：
 
-- **Windows x64 便携包（onedir ZIP，无需安装 Python/Git）**：图形界面 `HD2 BlueCoin Case.exe` + 命令行 `hd2-bluecoin.exe` 共用 `_internal/`。已在 GitHub 发布首个预发布版 **[v0.3.0-rc.2](https://github.com/deepseekv41flash/hd2-bluecoin-case/releases/tag/v0.3.0-rc.2)**，附带合并便携包，以及可单独下载的 CLI-only / GUI-only 压缩包与 `SHA256SUMS.txt`。由 [`tools/build_portable.py`](tools/build_portable.py) 构建；**未做 Authenticode 签名**。
+- **Windows x64 便携包（onedir ZIP，无需安装 Python/Git）**：图形界面 `HD2 BlueCoin Case.exe` + 命令行 `hd2-bluecoin.exe` 共用 `_internal/`。当前预发布版为 **[v0.4.0-alpha.1](https://github.com/deepseekv41flash/hd2-bluecoin-case/releases/tag/v0.4.0-alpha.1)**（功能候选 alpha，尚未真实发送 live）；附带合并便携包，以及可单独下载的 CLI-only / GUI-only 压缩包与 `SHA256SUMS.txt`。此前已发布 **[v0.3.0-rc.2](https://github.com/deepseekv41flash/hd2-bluecoin-case/releases/tag/v0.3.0-rc.2)**（保留可下载）。由 [`tools/build_portable.py`](tools/build_portable.py) 构建；**未做 Authenticode 签名**。
 - **源码 / pip 安装**：`python -m hd2bluecoin ...` 保留给自动化、高级用户与测试；也可 `python -m hd2bluecoin.gui` 或安装后的 `hd2-bluecoin-gui`。
 
 > **当前版本状态（0.4.0-alpha.1，2026-12-30）**：发送机制改为**每轮只请求一种所选奖励 mixId**，对应该奖励的一个活动、每轮仅 **1 条**签名 POST，不再自动把三个活动各发一次。CLI 用 `--mix-id <MIX_ID>`（别名 `--reward-mix-id`）选择，GUI 预演页用单选下拉框选择；默认均为 **2254107389（超级货币）**。可选：`2254107389` 超级货币 → 活动 `2140130854`；`1276729503` 奖章可用余额 → `170839374`；`2398121714` 奖章累计总数 → 同一活动 `170839374`（别名，响应仍同时含两项奖章）；`3608481516` 申购点 → `1967761220`。多轮 `--passes 1..20` 仍是每轮一条所选活动、成功后等待默认 25 秒冷却，任何失败/空奖励/HTTP 429 立即停止。报告新增顶层 `reward_mix_id`。
@@ -49,22 +49,16 @@
 
 ### 方式一：Windows 便携包（无需 Python/Git）
 
-最新（也是目前唯一的）预发布版是 **[v0.3.0-rc.2](https://github.com/deepseekv41flash/hd2-bluecoin-case/releases/tag/v0.3.0-rc.2)**。在 Release 的 Assets 中按需要下载：
+当前预发布版是 **[v0.4.0-alpha.1](https://github.com/deepseekv41flash/hd2-bluecoin-case/releases/tag/v0.4.0-alpha.1)**：**单轮单选奖励 mixId** 的功能候选 alpha，已完成离线验证与冻结离线冒烟，**尚未做真实发送 live**。在 Release 的 Assets 中按需要下载：
 
-- `hd2-bluecoin-case-0.3.0-rc.2-windows-x64-portable.zip`：**合并便携包（推荐）**，同时有 CLI 与 GUI；此 ZIP 与实机验证的最终包逐字节相同。
-- `hd2-bluecoin-case-0.3.0-rc.2-windows-x64-cli.zip`：**CLI-only 版**，解压后只有 `hd2-bluecoin.exe`（以及共享 `_internal/`、许可/文档和 `EDITION.txt`），适合命令行/自动化。
-- `hd2-bluecoin-case-0.3.0-rc.2-windows-x64-gui.zip`：**GUI-only 版**，解压后只有 `HD2 BlueCoin Case.exe`（以及共享 `_internal/`、许可/文档和 `EDITION.txt`），适合只用图形界面的用户。
-- `SHA256SUMS.txt`：三个 ZIP 的 SHA-256 清单。
+- `hd2-bluecoin-case-0.4.0-alpha.1-windows-x64-portable.zip`：**合并便携包（推荐）**，同时有 CLI 与 GUI；由干净源码树构建。
+- `hd2-bluecoin-case-0.4.0-alpha.1-windows-x64-cli.zip`：**CLI-only 版**，解压后只有 `hd2-bluecoin.exe`（以及共享 `_internal/`、许可/文档和 `EDITION.txt`），适合命令行/自动化。
+- `hd2-bluecoin-case-0.4.0-alpha.1-windows-x64-gui.zip`：**GUI-only 版**，解压后只有 `HD2 BlueCoin Case.exe`（以及共享 `_internal/`、许可/文档和 `EDITION.txt`），适合只用图形界面的用户。
+- `SHA256SUMS.txt`：三个 ZIP 的 SHA-256 清单；下载后请逐包核对。
 
-CLI-only 与 GUI-only 是由同一份已验证的 clean-tree 便携构建目录派生的分包：仅省去另一个 exe，并分别通过离线冒烟（CLI 版本/预演/受保护输出；GUI 的 Tk 初始化、版本和 helper 外部 state 拒绝）。SHA-256：
+CLI-only 与 GUI-only 是由同一份 clean-tree 便携构建目录派生的分包：仅省去另一个 exe，并分别通过离线冒烟（CLI 版本/单选预演/受保护输出；GUI 的 Tk 初始化、版本和 helper 外部 state 拒绝）。这是 alpha 预发布；需要旧版三活动发送或已有 rc.2 验证记录时可在 Releases 中继续下载 [v0.3.0-rc.2](https://github.com/deepseekv41flash/hd2-bluecoin-case/releases/tag/v0.3.0-rc.2)（其 SHA-256 与历史实测见 [rc.2 发布说明](docs/releases/v0.3.0-rc.2.md)）。
 
-```text
-0c452b6d6399c51307d7a8d490021d595b9a15708f8cf99fbb795f2e217d06b5  hd2-bluecoin-case-0.3.0-rc.2-windows-x64-gui.zip
-3d60f981bf1e7bd677d49f282f4fc5a1cc56554fe970f384e0f745444db90239  hd2-bluecoin-case-0.3.0-rc.2-windows-x64-cli.zip
-ac782b7240db95ccaa782dbdfd5b43d74eb9a7739857ab98806066a122491461  hd2-bluecoin-case-0.3.0-rc.2-windows-x64-portable.zip
-```
-
-下载后先核对：`Get-FileHash .\<下载的ZIP名> -Algorithm SHA256`。**构建未签名**，SmartScreen 或安全软件可能提示未知发布者；请只从本仓库 GitHub Releases 或你信任的本地构建获取，并核对 SHA-256。解压后目录内 `PORTABLE_README.txt` 有快速说明，`THIRD_PARTY_NOTICES.txt` 与 `licenses/` 是第三方组件声明。发布说明见 [docs/releases/v0.3.0-rc.2.md](docs/releases/v0.3.0-rc.2.md)。
+下载后先核对：`Get-FileHash .\<下载的ZIP名> -Algorithm SHA256`。**构建未签名**，SmartScreen 或安全软件可能提示未知发布者；请只从本仓库 GitHub Releases 或你信任的本地构建获取，并核对 SHA-256。解压后目录内 `PORTABLE_README.txt` 有快速说明，`THIRD_PARTY_NOTICES.txt` 与 `licenses/` 是第三方组件声明。alpha 发布说明见 [docs/releases/v0.4.0-alpha.1.md](docs/releases/v0.4.0-alpha.1.md)。
 
 #### 自行本地构建（开发者）
 
@@ -75,10 +69,10 @@ python -m pip install ".[build]"
 python tools/build_portable.py
 ```
 
-构建脚本依次做：版本一致性检查 → 123 项 unittest → 生成图标 → PyInstaller onedir（CLI + 窗口 GUI）→ 复制 LICENSE/说明/第三方声明 → 冻结离线冒烟 → ZIP → SHA-256 → 解压后再冒烟。产物：
+构建脚本依次做：版本一致性检查 → 133 项 unittest → 生成图标 → PyInstaller onedir（CLI + 窗口 GUI）→ 复制 LICENSE/说明/第三方声明 → 冻结离线冒烟 → ZIP → SHA-256 → 解压后再冒烟。产物：
 
 - `dist\HD2 BlueCoin Case\`：便携目录；
-- `dist\hd2-bluecoin-case-0.3.0-rc.2-windows-x64-portable.zip`；
+- `dist\hd2-bluecoin-case-0.4.0-alpha.1-windows-x64-portable.zip`；
 - `dist\SHA256SUMS.txt`。
 
 

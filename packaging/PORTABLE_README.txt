@@ -25,10 +25,15 @@ HD2 BlueCoin Case — Windows x64 便携版
 4. 状态显示“已就绪”后，点击“打开游戏（Steam）”（或自行从 Steam 重启游戏），
    登录你自己的测试账号并进入游戏/大厅，等待工具自动取得会话。
 5. 抓取成功后会显示 hosts 已还原、临时 CA 已移除、本地中继已排空并停止（最多需等 180 秒，让游戏启动/登录完成）。
-   随后自动进入预演页（不联网）；核对活动顺序、轮数、轮间冷却与规则。
-6. 默认 1 轮、轮间冷却 25 秒；可在预演页把轮数设为 1–20、冷却设为 0–300 秒，
-   复用同一次抓取的会话连续发送。点击“确认发送（按上方轮数）”后还需在确认框
-   再次确认；确认框会显示总请求数、冷却合计和低于默认冷却的限流风险。
+随后自动进入预演页（不联网）；核对奖励类型、轮数、轮间冷却与规则。
+6. 预演页“奖励类型（单选）”下拉框每轮只选一种奖励：默认超级货币
+   （mixId 2254107389 → 活动 2140130854），也可选奖章余额（1276729503）、
+   奖章累计总数（2398121714，与奖章余额是同一活动，服务器同时返回两项）或
+   申购点（3608481516 → 活动 1967761220）。每轮只发所选奖励的一条签名 POST，
+   不会同时发送其他奖励。默认 1 轮、轮间冷却 25 秒；可在预演页把轮数设为
+   1–20、冷却设为 0–300 秒，复用同一次抓取的会话连续发送。点击“确认发送
+   （按上方轮数）”后还需在确认框再次确认；确认框会显示所选 mixId/活动、
+   总请求数、冷却合计和低于默认冷却的限流风险。
 7. 逐项结果含轮次与 HTTP/HashStatus/rewards。任何失败、空奖励或 HTTP 429 会立即
    停止全部后续轮次，不自动重试；多轮发送中可点“停止后续轮次”。查看结果后点击
    “完成”。会话 token 只保存在本程序内存中，不写入磁盘。
@@ -57,7 +62,8 @@ token、X-Signature、请求字段、账号 ID、原始响应或 keyblock。
 • 当前构建面向 build 47662 的签名材料布局；游戏更新后可能报“不兼容”。
 • 本构建未做代码签名。Windows SmartScreen 或安全软件可能提示未知发布者；
   请只从项目官方仓库的 Releases 获取，并用 SHA256SUMS.txt 核对校验值。
-• 0.3.0-rc.2 冻结实机记录（自有测试号，用户授权；最终 ZIP 未签名）：解压到此前无规则的全新路径，
+• 0.4.0-alpha.1 改为每轮单选奖励；已通过离线测试与冻结离线冒烟，尚未进行真实发送实机验证。
+• 0.3.0-rc.2 冻结实机历史记录（旧版每轮三条；自有测试号，用户授权；ZIP 未签名）：解压到此前无规则的全新路径，
   CLI 与 GUI 分别仅在监听前获得自己的最小规则（各自 exe、入站 TCP 443、组 HD2 BlueCoin Case）；
   全机原 22 条旧路径自动询问规则没有新增。冻结 CLI capture exit 0：waited=181.525s、
   graceful_closed=2、force_closed=0，token 核对长度后删除。冻结 GUI（env-gated 自测控制器，
@@ -65,7 +71,7 @@ token、X-Signature、请求字段、账号 ID、原始响应或 keyblock。
   graceful_closed=1、force_closed=0，token_cleared=true、退出0、reset 后状态 ready；
   CUA 截图游戏在飞船菜单、无 Error。结束后仅移除本次临时路径的2条规则，旧规则未动，
   hosts/CA/state/端口/私有 token 均干净。过程与限制详见仓库 docs/evidence.md §8。
-• 0.3.0-rc.1 实机记录（自有测试号）：源码 capture 180 秒排空并 close_notify 后
+• 0.3.0-rc.1 实机历史记录（自有测试号）：源码 capture 180 秒排空并 close_notify 后
   waited=181.105s / graceful_closed=1 / force_closed=0，CUA 截图确认游戏进入飞船且稳定；
   同一 token 跨进程复用，2 轮默认 25 秒冷却 6/6 条 HTTP 200/SignatureValid/
   rewards。顺序探测显示连续 9 条成功后第 10 条 HTTP 429，空闲约 69–75 秒后恢复；
@@ -80,8 +86,9 @@ token、X-Signature、请求字段、账号 ID、原始响应或 keyblock。
   .\hd2-bluecoin.exe --version
   .\hd2-bluecoin.exe redeem --token-file <私有 token 文件> --json      # 默认预演，不联网
   .\hd2-bluecoin.exe capture --out <仓外私有 token 文件> --launch-game --timeout 180
-  .\hd2-bluecoin.exe redeem --token-file <同上> --confirm-send --out <仓外私有报告.json>
-  .\hd2-bluecoin.exe redeem --token-file <同上> --passes 3 --confirm-send   # 默认冷却 25s
+  .\hd2-bluecoin.exe redeem --token-file <同上> --confirm-send --out <仓外私有报告.json>   # 默认单选超级货币 1 条
+  .\hd2-bluecoin.exe redeem --token-file <同上> --mix-id 1276729503 --confirm-send   # 单选奖章活动 1 条
+  .\hd2-bluecoin.exe redeem --token-file <同上> --mix-id 3608481516 --passes 3 --confirm-send   # 每轮 1 条申购点，默认冷却 25s
   .\hd2-bluecoin.exe cleanup
 
 高级参数与失败分类见 README.md。CLI 不会自动删除它写出的 token 文件：
