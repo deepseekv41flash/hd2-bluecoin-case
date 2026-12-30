@@ -280,3 +280,51 @@
   - GUI-only：真实启动窗口 exe 的 smoke 模式，退出 0、`ok=true`、`app_version=0.3.0-rc.2`、`phase=start`、`root_children=1`、`system_level=ready`；`--internal-privileged-helper arm --state-file <目录外>` 返回 1 且结果 `ok=false`、错误为 “outside the approved capture directory”。这些是离线检查，没有 UAC/真实网络；完整 live 由合并包的相同 exe 字节覆盖。
 - **发布后 API 核对（2026-12-30 02:08 +08:00）**：`gh release view v0.3.0-rc.2 --json ...` 返回 `isDraft=false, isPrerelease=true, targetCommitish=237756e93ec1975d142f09817a6f53b86ba4cddc, publishedAt=2026-12-29T18:08:12Z`。四个资产均 `state=uploaded`，GitHub 报告的字节数与 `sha256:` digest 逐个与 §8.7 表及本地 `SHA256SUMS.txt` 一致（CLI `sha256:3d60f981…0239` / 15,214,659；GUI `sha256:0c452b6d…06b5` / 15,400,393；portable `sha256:ac782b72…1461` / 17,533,068；`SHA256SUMS.txt` 353 bytes / `sha256:ca47d5f5cd2b85cd4e26eb82b5485677264d36e579e9b55514833a07712455b7`）。
 - **下载核对范围**：`SHA256SUMS.txt` 经 `gh release download v0.3.0-rc.2` 重新下载成功，本地 `sha256sum` 与 GitHub API digest 相同，内容就是上表三个 ZIP 的哈希。二进制 ZIP 的完整重新下载在本环境速度很慢（两次 `gh release download` 数分钟只取得数 MB）；为避免留下半截文件/后台进程，已停止自己启动的两次下载进程并删除私有 `download-check` 临时目录。因此三个 ZIP 的发布核对依据是 GitHub API 的已上传状态、字节数、服务端报告的 `sha256:` digest 与本地/清单三方相等，**没有完成**从 GitHub 重新下载完整二进制后的独立哈希复算。构建提交、tag（`237756e`）与最终文档 HEAD 的关系以 `git log`/GitHub Release 为准。
+
+## 9. 0.4.0-alpha.1 单轮单选奖励 mixId（2026-12-30，纯离线；未真实发送 live）
+
+### 9.1 需求、实现与提交范围
+
+- 用户要求：发送机制改为单轮只选择一种 mixId 发送，可通过 CLI 参数或 GUI 选项选择。设计：每个所选奖励 mixId 固定映射一个活动，每轮只发该活动 **1 条**签名 POST；默认超级货币 `2254107389→2140130854`。显式 `--passes 1..20` / GUI 轮数 N 最多 N 条（不是3N）；默认1轮=1请求，轮间默认冷却25秒与失败即停保持。
+- 映射：`2254107389→2140130854`（超级货币）、`1276729503→170839374`（奖章可用余额）、`2398121714→170839374`（奖章累计总数，同一活动别名；服务器总同时返回两项奖章计数）、`3608481516→1967761220`（申购点）。映射来自此前已观测的奖励目录/响应；本版没有真实网络请求验证映射。
+- 实现提交 `e0624823195d880cc26942bc2898789115889d7f`（`feat!: send one selected reward mixId per pass`）：`client.py` 固定映射与严格校验、`redeem_passes(reward_mix_id=...)` 单活动解析/报告字段；CLI `--mix-id`（别名 `--reward-mix-id`）；GUI 只读单选项下拉框、默认/确认/发送/结果/诊断/重置；`gui_live_test.py` env-gated 维护者 `HD2_BLUECOIN_GUI_LIVE_MIX_ID`。低层 `redeem()`/`redeem_passes(activities=...)` 通用多活动能力保留供测试或高级调用，产品入口不传 `activities`。版本两处 `0.4.0-alpha.1`。
+- 测试与文档/构建修正提交：`3b0fa4b47523e832659d13878f4fabf37b9c77c2`（便携说明、alpha 下载说明、smoke 初改）、`8e35be0750f11be52666d50a32d79a70b0ad31bf`（修正 build smoke 为真实 dry-run schema）。已发布 rc.2 的 tag/资产/历史 live 记录未改动。
+
+### 9.2 离线测试与检查
+
+- 全量 unittest：**Ran 133 tests ... OK**（原123，新增10）。新增 `RewardMixSelectionTests` 覆盖映射/非法、各 mixId 每轮仅映射唯一活动、单轮恰好1请求、多轮=轮数条且只等待轮间冷却、失败不试其他奖励、非法/冲突不调用 opener；CLI 覆盖默认单选、每个可选项、别名、非法 argparse exit2、计划与 kwargs；GUI Tk 流程覆盖四项默认/选择、奖章别名同一活动与同时返回两计数提示、非法选择不联网、确认 kwargs/脱敏报告、单请求摘要。旧通用多活动低层测试保持通过。
+- `python -X utf8 -m compileall -q hd2bluecoin tests tools` 通过；`python -X utf8 tools/check_hygiene.py --repo .` 提交代码后为 `OK: 48 tracked files passed structural checks`（新增 release notes 后重新运行以最终提交为准）；`git diff --check` 通过。
+- GitHub Actions（`checks`，headSha 与 conclusion）：`e062482…` → run `52764221102` success；`3b0fa4b…` → run `52764374447` success；`8e35be0…` → run `52764550317` success。最终文档提交补记在 §9.6。
+
+### 9.3 干净树冻结构建
+
+- 原工作区 `dist\HD2 BlueCoin Case\HD2 BlueCoin Case.exe` 的旧 rc.2 GUI PID 36888 仍运行并锁定旧 exe；没有终止或关闭用户窗口。先在主仓提交并推送，再用 `git worktree add --detach <仓外临时工作区>/hd2bluecoin-alpha-build-20261230 8e35be0` 从已提交的干净树构建；构建输出在该临时 worktree 的 `dist/`，不覆盖旧 dist。
+- 构建命令 `python -X utf8 tools/build_portable.py`，最终退出 0：
+  - `version: 0.4.0-alpha.1`；内置 unittest `Ran 133 tests in 8.066s / OK`；
+  - PyInstaller onedir（CLI + windowed GUI）→ 复制 docs/LICENSE/第三方声明/BUILD_INFO → 冻结离线 smoke → ZIP → 解压后 smoke；
+  - `frozen CLI --version: hd2-bluecoin 0.4.0-alpha.1`；`frozen GUI initialization ok (system_level=ready)`；`BUILD OK`；
+  - `BUILD_INFO.txt`：`git_commit: 8e35be0750f11be52666d50a32d79a70b0ad31bf`、`source_tree_dirty: no`、`built_utc: 2026-12-30T13:59:10.678238+00:00`、Python 3.13.9 / PyInstaller 6.16.0 / win32 nt AMD64、`code_signing: unsigned`、`live_validated: no (offline smoke only for this frozen build)`。
+- **构建脚本更新**：`tools/build_portable.py::_smoke_cli_redeem` 原先仍断言旧 `[2140130854,170839374,1967761220]`、`max_requests=3`；已改为断言 `mode=dry-run`、`reward_mix_id=2254107389`、`activities=[2140130854]`（唯一）、`max_requests=1`、`keyblock_bytes=512`，仍校验不泄漏 synthetic token/keyblock。第一次构建因旧断言失败；初改误加不存在于 dry-run 的 `activity_total`，实际冻结 dry-run JSON 只有 `mode/host/path/method/token_masked/key_id/ua/keyblock_bytes/reward_mix_id/activities/passes_requested/pass_interval_seconds/max_requests`，故 `8e35be0` 去掉该断言，随后完整构建通过。
+- **既有离线测试时序观察**：最终成功构建前，有一次 unittest 运行在 `RelayDrainTests.test_stop_grace_keeps_accepted_tunnel_until_peer_closes` 的 `probe.connect_ex(('127.0.0.1', proxy_port)) != 0` 断言失败（返回0）。该测试是 rc.2 已有的排空测试，本功能提交未改 `proxy.py`/该测试。单独重跑该测试及整个 `RelayDrainTests` 通过；额外10次独立单测进程中2次失败、8次通过。仓外探针显示 accept 线程退出且 Python `listener` fd 已为 -1 后，Windows loopback 上仍可能在极短时间/初始若干次连接中返回成功，随后变为拒绝；这是现有测试对关闭监听瞬时行为的严格时序断言。随后整个构建的133项全测通过；发布 notes/CHANGELOG 同样记录此非本功能失败，不掩盖。后续若要消除 CI 偶发，应另行审查/加固该 Windows 测试，不与本功能混改。
+
+### 9.4 Alpha 发布资产与离线核对
+
+| 资产 | 字节数 | entries | SHA-256 |
+|---|---:|---:|---|
+| `hd2-bluecoin-case-0.4.0-alpha.1-windows-x64-portable.zip` | 17,549,186 | 980 | `b44ed7d1b80a9a885fe5ff5879a1bb4c48b6ce16935316bef424eb7f48893e10` |
+| `hd2-bluecoin-case-0.4.0-alpha.1-windows-x64-cli.zip` | 15,227,543 | 980 | `23d49ec49c151c396aaae71976ab61722c3859ab4f806c31c8876d2d00da8c85` |
+| `hd2-bluecoin-case-0.4.0-alpha.1-windows-x64-gui.zip` | 15,415,148 | 980 | `767d9d65e1b0e23371cfd30ed49adcb066cc1c8f12a1ebad45d6cfb7398c0f06` |
+| `SHA256SUMS.txt` | 359 | — | `f7b103e53997168043dbcab8d3591199e0770c920712b000ffdeba2a7cba2530` |
+
+- 暂存于仓外发布暂存目录（三个ZIP + LF 的 SHA256SUMS.txt + asset-info.json + 私有派生脚本）；`sha256sum -c SHA256SUMS.txt` 三包均 OK。合并包与 CLI/GUI 分包在暂存目录中的哈希与上表一致。
+- **合并包冻结离线 smoke**（构建脚本）：合成 token/keyblock 的 CLI dry-run、非法输入 exit2、受保护 `--out` exit2 且无文件、CLI与GUI frozen helper 对目录外 state 均 `ok=false` 并报告 outside approved capture directory、GUI 初始化 smoke `ok=true/app_version=0.4.0-alpha.1/phase=start/root_children>=1/system_level=ready`、从最终 ZIP 解压后版本与 dry-run 通过。没有真实抓包/token/UAC/奖励网络请求。
+- **分包生成**：私有脚本从合并包同源已验证便携目录取980个文件，CLI-only 仅省去顶层 `HD2 BlueCoin Case.exe`，GUI-only 仅省去顶层 `hd2-bluecoin.exe`，保持对应exe、同一 `_internal/`、许可/文档，加入顶层 `EDITION.txt`。ZIP 内无重复名、全在版本根目录下、无 `.pem/.key/.pfx/.p12/.token`/session_token 文件名。未重新编译/替换二进制。
+- **CLI-only 解压冒烟**：`hd2-bluecoin.exe --version` → 0.4.0-alpha.1；合成 dry-run JSON `mode=dry-run`、`reward_mix_id=2254107389`、`activities=[2140130854]`、`max_requests=1`、无 synthetic token 泄漏；`capture --out <bundle>/forbidden.txt` exit2 且无文件。
+- **GUI-only 解压冒烟**：真实启动 smoke：`ok=true, app_version=0.4.0-alpha.1, phase=start, root_children=1, system_level=ready`；helper arm 对目录外 state 返回1且 `ok=false`/outside approved capture directory。
+- **alpha 限制**：未对新单奖励发送机制做真实 live（无真实网络、真实奖励、真实 GUI 手工点击或冻结 live）。历史 rc.2 的三活动 live 结果见 §8，仅是旧构建/旧机制；本版继承的抓包/防火墙逻辑未重新 live 验证。
+
+### 9.5 发布说明与文档
+
+- 新增 `docs/releases/v0.4.0-alpha.1.md`：下载选择、三包 SHA-256、四 mixId 映射/默认/别名、CLI/GUI 用法、构建与离线验证、未 live 的边界。README 首屏/快速开始/命令与限制改为当前 alpha，并保留 rc.2 历史标签；SECURITY 同样区分当前 alpha 与历史 rc.2；CHANGELOG 新增顶部 alpha 条目；PORTABLE_README 更新当前 GUI/CLI 用法并在构建 commit 前提交（因此合并包与分包内已包含更新后的单奖励快速说明）。
+- 注意：构建提交 `8e35be0` 内打包的 README/CHANGELOG 是构建当时的版本，尚不含构建后补记的实际 SHA-256/发布核对；最终 main 文档（本文件、release notes、README 哈希）为准，二进制本身来自 `8e35be0` 干净树。
+- 发布状态/API核对将在 `gh release create` 后由后续文档提交记录在本节。

@@ -58,6 +58,14 @@
 
 CLI-only 与 GUI-only 是由同一份 clean-tree 便携构建目录派生的分包：仅省去另一个 exe，并分别通过离线冒烟（CLI 版本/单选预演/受保护输出；GUI 的 Tk 初始化、版本和 helper 外部 state 拒绝）。这是 alpha 预发布；需要旧版三活动发送或已有 rc.2 验证记录时可在 Releases 中继续下载 [v0.3.0-rc.2](https://github.com/deepseekv41flash/hd2-bluecoin-case/releases/tag/v0.3.0-rc.2)（其 SHA-256 与历史实测见 [rc.2 发布说明](docs/releases/v0.3.0-rc.2.md)）。
 
+SHA-256：
+
+```text
+767d9d65e1b0e23371cfd30ed49adcb066cc1c8f12a1ebad45d6cfb7398c0f06  hd2-bluecoin-case-0.4.0-alpha.1-windows-x64-gui.zip
+23d49ec49c151c396aaae71976ab61722c3859ab4f806c31c8876d2d00da8c85  hd2-bluecoin-case-0.4.0-alpha.1-windows-x64-cli.zip
+b44ed7d1b80a9a885fe5ff5879a1bb4c48b6ce16935316bef424eb7f48893e10  hd2-bluecoin-case-0.4.0-alpha.1-windows-x64-portable.zip
+```
+
 下载后先核对：`Get-FileHash .\<下载的ZIP名> -Algorithm SHA256`。**构建未签名**，SmartScreen 或安全软件可能提示未知发布者；请只从本仓库 GitHub Releases 或你信任的本地构建获取，并核对 SHA-256。解压后目录内 `PORTABLE_README.txt` 有快速说明，`THIRD_PARTY_NOTICES.txt` 与 `licenses/` 是第三方组件声明。alpha 发布说明见 [docs/releases/v0.4.0-alpha.1.md](docs/releases/v0.4.0-alpha.1.md)。
 
 #### 自行本地构建（开发者）
@@ -238,9 +246,9 @@ python -m hd2bluecoin redeem --token-file $token --mix-id 3608481516 --passes 3 
 ## 安全、秘密与许可
 
 - **系统修改是临时但真实的**：抓包会写入 `LocalMachine\Root` 与本机 hosts；正常成功/超时会自动恢复并验证。不要在 armed 期间强制断电/杀进程；异常后立即清理。GUI 在清理未完成时会阻止关闭窗口，优先走“清理残留”。不要把 CA/leaf 私钥、抓包状态或 token 文件提交到仓库。
-- **只有测试号**：三活动奖励请求可能被风控/封禁/回收；作者不承担账号或数据后果。
+- **只有测试号**：无论选择哪种奖励（单个活动或显式多轮），奖励请求都可能被风控/封禁/回收；作者不承担账号或数据后果。
 - **不提交真实材料**：真实 token、生产 keyblock、原始抓包/账号 ID、私有日志都不在本仓。提交前可运行 [`tools/check_hygiene.py`](tools/check_hygiene.py)，它支持 `--secrets` 读取仓外 denylist，但只是启发式护栏。误提交处置见 [SECURITY.md](SECURITY.md)。
 - **便携包与第三方组件**：便携包包含 Python 运行时、Tcl/Tk、cryptography/cffi/bcrypt 等编译组件与 PyInstaller 启动器；对应许可原文在包内 `THIRD_PARTY_NOTICES.txt` 与 `licenses/`。GPLv3 下对外分发衍生二进制时须同时履行对应源码提供等义务；不要打包游戏 exe、真实 keyblock 或他人闭源工具。
-- **未签名/预发布**：已发布 GitHub 预发布版 v0.3.0-rc.2，但未做代码签名、也没有更新提示或自动更新；只从本仓库 GitHub Releases 或可信本地构建获取并用 SHA-256 核对，是当前唯一的分发校验手段。
+- **未签名/预发布**：当前 GitHub 预发布版为 v0.4.0-alpha.1（单奖励功能候选，尚未真实发送 live）；v0.3.0-rc.2 保留可下载。均未做代码签名、也没有更新提示或自动更新；只从本仓库 GitHub Releases 或可信本地构建获取并用 SHA-256 核对，是当前唯一的分发校验手段。
 
 本仓是 **GPL-3.0-only**（见 [LICENSE](LICENSE)）。它把作者 MIT 研究仓 [`hd2-signature-lab`](https://github.com/deepseekv41flash/hd2-signature-lab) 中的签名/取块思路改写为独立产品实现，并在本仓以 GPLv3 发布；上游研究仓保持 MIT 和其研究边界不变。GPL 允许收费，也要求分发衍生软件时履行源码提供等义务，不是反商业限制或技术防护。离线测试、冻结冒烟与历史实机结果见 [docs/evidence.md](docs/evidence.md)。

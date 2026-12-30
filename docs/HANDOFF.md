@@ -6,7 +6,7 @@
 >
 > **前基线提交**：`fb54720b100205a5702f3a04366d382d1b8b3fd0`（`0.2.0-rc.1`）；rc.2 的代码/构建提交为 `59748bf96fab28d057d405543112ea091442d043`，最终文档提交以 `git log` 为准；下方 rc.1/0.2.0 记录保留为已验证基线
 >
-> **当前版本与形态**：`0.4.0-alpha.1`（发送单选奖励候选）；rc.2 的 `0.3.0-rc.2` 是前一个已发布预发布版，Python 3.11+ / Windows CLI + Tkinter/ttk 单窗口 GUI + PyInstaller onedir 便携包（本地构建）。**2026-12-30 已在自有测试号完成 rc.2 冻结 CLI 与 env-gated GUI live：全新解压路径先创建窄防火墙规则再监听，未新增 Windows 自动询问规则；CLI/GUI 抓包清理、GUI 1 轮 3/3 rewarded、状态 ready。** rc.1 的 180 秒排空/多轮/限流结果见 evidence §7；rc.2 防火墙修复与构建指纹见下方最新交接和 evidence §8。**已发布首个 GitHub 预发布版 [v0.3.0-rc.2](https://github.com/deepseekv41flash/hd2-bluecoin-case/releases/tag/v0.3.0-rc.2)：合并便携包 + CLI-only + GUI-only ZIP + SHA256SUMS**；未做代码签名、无自动更新**
+> **当前版本与形态**：`0.4.0-alpha.1`（单轮单选奖励 mixId 的功能候选 alpha），Python 3.11+ / Windows CLI + Tkinter/ttk 单窗口 GUI + PyInstaller onedir 便携包。**alpha 已从干净树 commit `8e35be0750f11be52666d50a32d79a70b0ad31bf` 构建并通过 133 项离线测试、冻结离线 smoke 和分包 smoke；尚未对新的单奖励机制做真实发送 live**。当前预发布版 [v0.4.0-alpha.1](https://github.com/deepseekv41flash/hd2-bluecoin-case/releases/tag/v0.4.0-alpha.1) 提供合并便携包 + CLI-only + GUI-only ZIP + SHA256SUMS；承继的抓包/防火墙逻辑未改，其 live 记录来自前一个预发布版 [v0.3.0-rc.2](https://github.com/deepseekv41flash/hd2-bluecoin-case/releases/tag/v0.3.0-rc.2)（仍保留下载；2026-12-30 已在自有测试号完成 rc.2 冻结 CLI 与 env-gated GUI live，rc.1 的 180 秒排空/多轮/限流见 evidence §7，rc.2 见 §8，alpha 离线证据见 §9）。未做代码签名、无自动更新**
 
 这份文档给下一会话或下一位维护者直接接手用。聊天记录不是前提；先读本文，再按需查 [README](../README.md)、[SECURITY](../SECURITY.md)、[evidence](evidence.md)、[CHANGELOG](../CHANGELOG.md) 和源码。
 
@@ -25,8 +25,9 @@
 
 ### 验证与下一步
 
-- 离线 **133 项** unittest通过（新增10）：四 mixId 映射/非法、每轮只请求唯一活动、单轮1条、多轮=轮数条且无轮内延迟、失败不尝试其他奖励、CLI默认/所有选项/别名/非法、GUI四选项/只读下拉/奖章别名确认/发送kwargs/脱敏报告等。
-- 尚未做0.4.0-alpha.1真实发送live或冻结构建；下一步：全量compileall/hygiene/diff → commit/push/CI → `python tools/build_portable.py`（需没有正在运行的 dist GUI占用）→ 新版本离线冻结果与文档/发布（如环境允许）。注意：构建脚本只产合并包；若发布 CLI/GUI-only，可像 rc.2 一样从同一已验证 dist 目录派生，只在私有脚本加 `EDITION.txt`。
+- 离线 **133 项** unittest通过（新增10）：四 mixId 映射/非法、每轮只请求唯一活动、单轮1条、多轮=轮数条且无轮内延迟、失败不尝试其他奖励、CLI默认/所有选项/别名/非法、GUI四选项/只读下拉/奖章别名确认/发送kwargs/脱敏报告等。`compileall`、hygiene、whitespace 通过；提交 `e062482`（功能）、`3b0fa4b`（说明/冒烟初改）、`8e35be0`（修正 smoke 与真实 dry-run schema）在 GitHub Actions `checks` 全绿。
+- **构建注意**：工作区原 `dist/HD2 BlueCoin Case` 下旧 rc.2 GUI PID36888仍运行并锁定旧 exe。未杀/关用户窗口；改为在仓外临时 git worktree `hd2bluecoin-alpha-build-20261230` 的干净 commit `8e35be0` 构建，输出在 worktree 的 `dist/`。构建脚本最初仍断言旧三活动计划，已先在主分支修为 `reward_mix_id=2254107389`、单活动 `[2140130854]`、`max_requests=1`（初次误加 dry-run 不存在的 `activity_total` 导致失败，已由 `8e35be0` 修正）。原有 `RelayDrainTests` 关闭监听 Windows 瞬时竞态在构建期间失败一次，独立/重复重跑通过，随后完整构建 133 全测成功；未改旧测试/代理，release notes/CHANGELOG/evidence §9 如实记录。
+- **冻结与发布**：portable `b44ed7d1…93e10`（17,549,186 bytes，clean tree，`BUILD_INFO.txt` 见 evidence §9）＋ CLI-only `23d49ec4…a8c85`（15,227,543 bytes）＋ GUI-only `767d9d65…0c0f06`（15,415,148 bytes），各980 entries；仓外发布暂存目录中的私有派生脚本 `make_split_assets.py` 从同一已验证便携目录派生 CLI/GUI 分包（加 `EDITION.txt`），两包分别重新解压完成离线 smoke；LF `SHA256SUMS.txt` digest `f7b103e5…a2530`。已发布 GitHub pre-release `v0.4.0-alpha.1`，tag target/资产 API 核对补在 evidence §9。新单奖励机制尚未做真实发送live；若后续推进，应使用新版解压目录（旧运行中的 rc.2 窗口仍是旧代码，不会热更新）。
 
 ## 0.3.0-rc.2 最新交接（2026-12-30，优先阅读）
 
