@@ -391,4 +391,16 @@
 
 ### 10.6 GitHub Release v0.4.0-alpha.2
 
-- 发布记录待 `gh release create` 后核对并追加于此。
+- **发布**：`gh release create v0.4.0-alpha.2` 上传三个 ZIP 与 LF `SHA256SUMS.txt`，`--prerelease --notes-file docs/releases/v0.4.0-alpha.2.md --target 49069306e39aefbd9c5879d42108d7071c0e6890` 退出0并返回 <https://github.com/deepseekv41flash/hd2-bluecoin-case/releases/tag/v0.4.0-alpha.2>。
+- **GitHub API 核对**（发布后 `gh release view v0.4.0-alpha.2 --json ...`）：`tagName=v0.4.0-alpha.2`、`name=v0.4.0-alpha.2 — 抓到 token 后可关闭游戏提示（功能候选）`、`isDraft=false`、`isPrerelease=true`、`publishedAt=2026-12-30T14:48:10Z`、`targetCommitish=49069306e39aefbd9c5879d42108d7071c0e6890`、URL同上。`git ls-remote origin`：`refs/tags/v0.4.0-alpha.2` 与 main 均为 `4906930…890`；旧 `v0.4.0-alpha.1` 仍为 `aa570cf…ad1`，`v0.3.0-rc.2` 仍为 `237756e…`，未被移动/覆盖。
+- **Release assets（四件，均 `state=uploaded`）**：
+
+| 资产 | API size (bytes) | API digest (`sha256:`) | 与§10.4/本地清单/暂存 |
+|---|---:|---|---|
+| `hd2-bluecoin-case-0.4.0-alpha.2-windows-x64-cli.zip` | 15,231,486 | `1ec0bb0018107c41a48f64eb8444e01f1b35d2cf6782478d77edc64d86ea8066` | 一致 |
+| `hd2-bluecoin-case-0.4.0-alpha.2-windows-x64-gui.zip` | 15,419,716 | `074142c5b8eafb6c6321bdf81a66ced0f3a121c3385a941e5bb18180ab5571b7` | 一致 |
+| `hd2-bluecoin-case-0.4.0-alpha.2-windows-x64-portable.zip` | 17,553,753 | `2786360cac3033aba72effc3e15ab40493b2e87868b115395660ae2a0bb13961` | 一致 |
+| `SHA256SUMS.txt` | 359 | `bcb68d999ef6f3c4daaa68e11a60fdb54af3773a9c7ab4b794fae1a52a5e32cb` | 一致；LF、三包哈希 |
+
+- **核对范围**：依据 GitHub API 服务端 digest/字节数/uploaded状态，与本地暂存 `sha256sum -c`/asset-info及发布说明三方一致；本机未重新下载三个大ZIP复算。
+- **CI 与最终状态**：功能/构建提交 `a6ebbc5` 的 CI run `52772361870` success；发布说明/哈希/证据提交 `4906930…890`（tag target）CI run `52772776057` success。其后仅追加本节 API 核对记录的文档提交以 main 最新 Actions 为准。Alpha.2 仍是离线验证候选：新提示未做真实抓包实机确认，alpha 单奖励发送未做真实奖励 live。
