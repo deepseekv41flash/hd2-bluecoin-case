@@ -31,7 +31,7 @@
 
 - **构建/CI**：初跑冻结smoke仍用旧burst参数而失败，修复`tools/build_portable.py`并提交`fda3f52`后从新干净worktree重建成功（192 tests OK、BUILD_INFO dirty=no、UTC2026-12-31T05:14:04.347658Z、Python3.13.9/PyInstaller6.16.0、unsigned、live_validated=no）。CI`52906912604`及前提交`52906779025`success。
 - **资产**：portable`96f1cae0…ec77`（17,613,271 bytes）；CLI-only`bc15b4f0…4c97`（15,265,297）；GUI-only`3d272517…95900`（15,462,360），各980 entries；manifest359 bytes digest`03c3ea52…05167`，sha256sum -c通过；分包解压smoke/合成UUID DPAPI/新burst计划通过，GUI仅初始化。
-- **发布/API**：待发布后补记；新参数交互未实机live。
+- **已发布并核对（2026-12-31T05:17:01Z）**：GitHub pre-release `v0.5.0-alpha.3`（release id504941028，draft=false/prerelease=true，tag/target`5c19e34e8570d98bf99c187e4a07c767ae57a1bc`，https://github.com/deepseekv41flash/hd2-bluecoin-case/releases/tag/v0.5.0-alpha.3 ）。四资产uploaded且digest/大小匹配：portable id976110797 digest`96f1cae0…ec77`；CLI id976116146 digest`bc15b4f0…4c97`；GUI id976116692 digest`3d272517…95900`；manifest id976110535 digest`03c3ea52…05167`。发布文档CI run`52907113601`success。归档来自clean tree`fda3f52`，后续文档提交不改资产。新参数GUI/CLI交互仍未实机live；冻结GUI仅初始化smoke。
 
 ## 0.5.0-alpha.2 交接（2026-12-31，历史）
 
