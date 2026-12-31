@@ -610,4 +610,11 @@
 
 ### 16.3 冻结构建与发布
 
-- **待 clean-tree 构建与 GitHub 发布后回填实际 commit、BUILD_INFO、资产哈希/大小/清单与 CI/release 信息**。
+- **clean-tree构建**：干净detached worktree `0259c02fffdfb6dd5923ab16229058768ff2ce79`，`python -X utf8 tools/build_portable.py`退出0。构建内192 tests OK（14.096秒）；BUILD_INFO：version`0.5.0-alpha.4`、built_utc`2026-12-31T05:25:16.375056+00:00`、git_commit`0259c02fffdfb6dd5923ab16229058768ff2ce79`、source_tree_dirty=no、Python3.13.9/PyInstaller6.16.0、unsigned、live_validated=no。
+- **构建内冻结smoke**：版本输出`hd2-bluecoin 0.5.0-alpha.4`；默认/burst 2×3干跑计划、合成UUID真实DPAPI保存→状态→删除、非法输入、protected-out、helper派发（CLI+GUI）与GUI初始化（system_level=ready）通过；ZIP 980 entries，干净解压再冒烟（版本+默认dry-run）通过。
+- **冻结CLI上限探测**：另用冻结便携目录的合成token/keyblock（仅离线dry-run）执行4例：steady `--passes 200 --pass-interval 0`与burst `--batch-size 10 --batch-count 20 --batch-cooldown 65`均rc0、`passes_requested=200`、`max_requests=200`、`max_http_attempts_without_429=203`、`max_rate_limit_retries=3`；steady201与burst3×71均rc2，stderr分别含`between 1 and 200`和`must not exceed 200 passes per run`；各例stdout/stderr均不含token原值。探测未发送奖励请求。
+- **资产**：portable 980唯一entries、17,614,926 bytes、SHA-256 `f1859c6fd930114f247152fa0e7c0b5408ddf24d627f6eda42bea74145c4a128`；CLI-only 980唯一entries、15,266,861 bytes、SHA-256 `add85eab810e57474f858fd046a1893a224d6c48082e6eb0343eb9eb4a804dbb`；GUI-only 980唯一entries、15,463,934 bytes、SHA-256 `8e7659d6b1462a70981736cf615cf1946652777d8b17ee3f95c9672a024472e1`。分包由同一已验证便携目录派生、未重编译，各自临时解压smoke通过：CLI版本`0.5.0-alpha.4`、默认及burst 2×3干跑、合成UUID真实DPAPI往返、protected-out拒绝；GUI-only版本/初始化、根子项、helper外部state拒绝。EDITION.txt改为alpha.4上限说明与有效burst `--batch-size 2 --batch-count 3`示例，两分包均无另一exe。
+- **清单/本地校验**：`SHA256SUMS.txt`359 bytes、SHA-256 `cd3bcd7f5582dfea0a1b39fff071ab5f9c34655fd193f456615924d315c13dbf`；三包`sha256sum -c` OK。
+- **CI（构建源）**：源提交`0259c02` checks run`52908276618` success（2026-12-31T05:24:29Z创建，05:25:14Z更新）。
+- **归档文档时点说明**：三包来自构建准备提交`0259c02`；最终哈希、构建/发布记录是在构建完成后回填到仓库文档。因此包内README的SHA-256区块与CHANGELOG的构建段保留预发布文案；最终校验值以Release资产`SHA256SUMS.txt`、本仓发布说明与本节为准。
+- **发布/API**：待发布后核对并回填。

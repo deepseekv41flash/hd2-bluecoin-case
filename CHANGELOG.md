@@ -17,7 +17,10 @@
 
 ### Build/release status
 
-- **待 clean-tree 构建与发布后回填**。
+- **clean-tree构建**：commit`0259c02fffdfb6dd5923ab16229058768ff2ce79`（`feat: raise finite round cap to 200 for alpha.4`）；BUILD_INFO version`0.5.0-alpha.4`、source_tree_dirty=no、UTC`2026-12-31T05:25:16.375056+00:00`、Python3.13.9/PyInstaller6.16.0、unsigned、live_validated=no。构建内192 tests OK（14.096秒）；冻结离线smoke通过：版本、默认/burst 2×3干跑、合成UUID真实DPAPI保存→状态→删除、非法输入、protected-out、helper与GUI初始化；解压后再冒烟通过。
+- **冻结边界探测**：对冻结便携目录的合成token/keyblock做dry-run（无奖励网络请求）：steady `--passes 200`与burst `10×20`均rc0、`passes_requested=200`、`max_requests=200`、`max_http_attempts_without_429=203`；steady201与3×71均rc2且错误含上限200，stdout/stderr不含token。
+- **资产**：portable `f1859c6fd930114f247152fa0e7c0b5408ddf24d627f6eda42bea74145c4a128`（17,614,926 bytes，980唯一entries）；CLI-only `add85eab810e57474f858fd046a1893a224d6c48082e6eb0343eb9eb4a804dbb`（15,266,861 bytes，980唯一entries）；GUI-only `8e7659d6b1462a70981736cf615cf1946652777d8b17ee3f95c9672a024472e1`（15,463,934 bytes，980唯一entries）。CLI-only/GUI-only从同一已验证便携目录派生、未重编译，各自解压smoke通过（版本、默认+burst干跑、DPAPI往返、protected-out、GUI初始化/helper外部state拒绝）；EDITION.txt更新为alpha.4并采用有效burst `--batch-size 2 --batch-count 3`示例。manifest359 bytes SHA-256`cd3bcd7f5582dfea0a1b39fff071ab5f9c34655fd193f456615924d315c13dbf`，本地sha256sum -c全OK。
+- **CI**：源提交`0259c02`的GitHub Actions checks run`52908276618` success。发布状态、四资产服务端核对与发布文档CI见随后发布核对记录及[docs/evidence.md](docs/evidence.md)§16.3。
 
 ## 0.5.0-alpha.3 — 2026-12-31
 
