@@ -19,7 +19,9 @@
 
 ### Build/release status
 
-- BUILD_PENDING_ALPHA3
+- - **clean-tree构建**：`b6d73b3`之后的构建脚本首跑因冻结smoke仍使用旧`--passes`+burst组合而退出1（正是新CLI拒绝不适用参数）；修复提交`fda3f52d0b6285b23e0b83afcff6dbf9e72e6ec5`更新smoke为`--batch-size2 --batch-count3`并断言产品字段后重建成功。BUILD_INFO version0.5.0-alpha.3、source_tree_dirty=no、built_utc2026-12-31T05:14:04.347658+00:00、Python3.13.9/PyInstaller6.16.0、unsigned、live_validated=no；构建内192 tests OK。
+- **资产**：portable `96f1cae0954561bf21bc889acafd2b393cece653922f47a9002ce731b629ec77`（17,613,271 bytes，980 entries）；CLI-only `bc15b4f08ab8002be2c11d2cdc20957ba4696197554fd58f6f96a95c74994c97`（15,265,297 bytes）；GUI-only `3d27251736fdff8336383b08d3b67eb505471e7b35fa1ce01bbf52175bc95900`（15,462,360 bytes），各980 entries。冻结smoke：默认/burst dry-run（batch2×count3=6、pass_interval null、max attempts9）、非法输入、protected-out、helper、GUI初始化、合成UUID真实DPAPI保存/状态/删除；分包各自解压smoke通过。manifest359 bytes digest`03c3ea527c71df0e1eebb5a9f90c3497b55315776c72f037fea1eb5213f05167`，sha256sum -c通过。
+- **CI/发布**：`fda3f52` checks run`52906912604`success，`3d22e7c` run`52906779025`success。GitHub prerelease发布与API核对随后记录于evidence §15.3；新参数交互仍未实机live。
 
 ## 0.5.0-alpha.2 — 2026-12-31
 

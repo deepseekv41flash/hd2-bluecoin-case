@@ -587,4 +587,7 @@
 
 ### 15.3 冻结构建与发布
 
-- ALPHA3_BUILD_RECORD
+- - **构建插曲**：首次clean-tree构建的内置192 tests与PyInstaller成功，但冻结CLI burst dry-run退出2，因为旧smoke仍传`--passes5 --send-mode burst ...`，被新模式规则正确拒绝。修复`tools/build_portable.py` smoke为`--send-mode burst --batch-size2 --batch-count3 --batch-cooldown60`并校验`batch_count3/passes_requested6/pass_interval_seconds=None/max_http_attempts_without_4299`，提交`fda3f52`后从新的干净worktree重建成功，资产只来自`fda3f52`，未修改测试以放宽规则。
+- **构建/CI**：commit`fda3f52d0b6285b23e0b83afcff6dbf9e72e6ec5`；BUILD_INFO version0.5.0-alpha.3、source_tree_dirty=no、UTC2026-12-31T05:14:04.347658+00:00、Python3.13.9/PyInstaller6.16.0、unsigned、live_validated=no。构建内192 tests OK；CI run`52906912604`success（实现提交3d22e7c run52906779025亦success）。
+- **资产**：portable 980 entries、17,613,271 bytes、SHA-256`96f1cae0954561bf21bc889acafd2b393cece653922f47a9002ce731b629ec77`；CLI-only 980 entries、15,265,297 bytes、SHA-256`bc15b4f08ab8002be2c11d2cdc20957ba4696197554fd58f6f96a95c74994c97`；GUI-only 980 entries、15,462,360 bytes、SHA-256`3d27251736fdff8336383b08d3b67eb505471e7b35fa1ce01bbf52175bc95900`。同一已验证便携目录派生，分包未重编译，各自解压smoke通过；冻结CLI新burst计划与合成UUID DPAPI保存→状态→删除通过，GUI仅初始化smoke。manifest359 bytes SHA-256`03c3ea527c71df0e1eebb5a9f90c3497b55315776c72f037fea1eb5213f05167`，本地sha256sum -c OK。
+- **发布/API**：ALPHA3_API_PENDING

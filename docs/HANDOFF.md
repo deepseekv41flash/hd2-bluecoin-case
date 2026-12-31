@@ -29,7 +29,9 @@
 
 ### 构建与发布记录
 
-- HANDOFF_ALPHA3_PENDING
+- **构建/CI**：初跑冻结smoke仍用旧burst参数而失败，修复`tools/build_portable.py`并提交`fda3f52`后从新干净worktree重建成功（192 tests OK、BUILD_INFO dirty=no、UTC2026-12-31T05:14:04.347658Z、Python3.13.9/PyInstaller6.16.0、unsigned、live_validated=no）。CI`52906912604`及前提交`52906779025`success。
+- **资产**：portable`96f1cae0…ec77`（17,613,271 bytes）；CLI-only`bc15b4f0…4c97`（15,265,297）；GUI-only`3d272517…95900`（15,462,360），各980 entries；manifest359 bytes digest`03c3ea52…05167`，sha256sum -c通过；分包解压smoke/合成UUID DPAPI/新burst计划通过，GUI仅初始化。
+- **发布/API**：待发布后补记；新参数交互未实机live。
 
 ## 0.5.0-alpha.2 交接（2026-12-31，历史）
 

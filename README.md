@@ -67,7 +67,9 @@ CLI-only 与 GUI-only 由同一份clean-tree便携目录派生：仅省去另一
 SHA-256：
 
 ```text
-本版三包的最终SHA-256见发布说明docs/releases/v0.5.0-alpha.3.md与Release的SHA256SUMS.txt。
+3d27251736fdff8336383b08d3b67eb505471e7b35fa1ce01bbf52175bc95900  hd2-bluecoin-case-0.5.0-alpha.3-windows-x64-gui.zip
+bc15b4f08ab8002be2c11d2cdc20957ba4696197554fd58f6f96a95c74994c97  hd2-bluecoin-case-0.5.0-alpha.3-windows-x64-cli.zip
+96f1cae0954561bf21bc889acafd2b393cece653922f47a9002ce731b629ec77  hd2-bluecoin-case-0.5.0-alpha.3-windows-x64-portable.zip
 ```
 
 下载后先核对：`Get-FileHash .\<下载的ZIP名> -Algorithm SHA256`。**构建未签名**，SmartScreen 或安全软件可能提示未知发布者；请只从本仓库 GitHub Releases 或你信任的本地构建获取，并核对 SHA-256。解压后目录内 `PORTABLE_README.txt` 有快速说明，`THIRD_PARTY_NOTICES.txt` 与 `licenses/` 是第三方组件声明。本版发布说明见 [docs/releases/v0.5.0-alpha.1.md](docs/releases/v0.5.0-alpha.1.md)，其中列出三个 ZIP 的完整校验值与验证范围。
