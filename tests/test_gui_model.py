@@ -222,30 +222,40 @@ class ErrorTranslationTests(unittest.TestCase):
         steady_label = dict(gui.SEND_MODE_OPTIONS)["steady"]
         burst_label = dict(gui.SEND_MODE_OPTIONS)["burst"]
         self.assertEqual(
-            gm.parse_mode_send_plan(steady_label, "5", "25", "not-used", "not-used"),
-            {"mode": "steady", "passes": 5, "pass_interval": 25.0, "batch_size": None, "batch_cooldown": None},
+            gm.parse_mode_send_plan(steady_label, "5", "25", "not-used", "not-used", "not-used"),
+            {"mode": "steady", "passes": 5, "pass_interval": 25.0, "batch_size": None, "batch_count": None, "batch_cooldown": None},
         )
+        # Burst base parameters are batch size and batch count; total rounds is derived and steady fields are ignored.
         self.assertEqual(
-            gm.parse_mode_send_plan(burst_label, "5", "25", "2", "65.5"),
-            {"mode": "burst", "passes": 5, "pass_interval": 25.0, "batch_size": 2, "batch_cooldown": 65.5},
+            gm.parse_mode_send_plan(burst_label, "not-used", "not-used", "2", "3", "65.5"),
+            {"mode": "burst", "passes": 6, "pass_interval": None, "batch_size": 2, "batch_count": 3, "batch_cooldown": 65.5},
         )
-        self.assertEqual(gm.parse_mode_send_plan("burst", "20", "0", "20", "300")["batch_size"], 20)
+        self.assertEqual(gm.parse_mode_send_plan("burst", "0", "invalid", "4", "5", "300")["passes"], 20)
         for mode in (None, "", "fast", "STORM"):
             with self.subTest(bad_mode=mode):
                 with self.assertRaises(ValueError):
-                    gm.parse_mode_send_plan(mode, "1", "25", "8", "65")
+                    gm.parse_mode_send_plan(mode, "1", "25", "8", "2", "65")
         for batch_size in ("0", "21", "-1", "1.5", "x", "", "nan"):
             with self.subTest(batch_size=batch_size):
                 with self.assertRaises(ValueError):
-                    gm.parse_mode_send_plan("burst", "5", "25", batch_size, "65")
+                    gm.parse_mode_send_plan("burst", "5", "25", batch_size, "2", "65")
+        for batch_count in ("0", "21", "-1", "1.5", "x", "", "nan"):
+            with self.subTest(batch_count=batch_count):
+                with self.assertRaises(ValueError):
+                    gm.parse_mode_send_plan("burst", "5", "25", "2", batch_count, "65")
+        for batch_size, batch_count in (("3", "7"), ("9", "3"), ("20", "2")):
+            with self.subTest(batch_size=batch_size, batch_count=batch_count):
+                with self.assertRaises(ValueError) as ctx:
+                    gm.parse_mode_send_plan("burst", "1", "25", batch_size, batch_count, "65")
+                self.assertIn("不能超过 20 轮", str(ctx.exception))
         for cooldown in ("-0.1", "300.1", "nan", "inf", "x", ""):
             with self.subTest(cooldown=cooldown):
                 with self.assertRaises(ValueError):
-                    gm.parse_mode_send_plan("burst", "5", "25", "8", cooldown)
+                    gm.parse_mode_send_plan("burst", "5", "25", "2", "2", cooldown)
         for passes, interval in (("0", "25"), ("21", "25"), ("1", "-1"), ("1", "301"), ("x", "25"), ("1", "nan")):
             with self.subTest(passes=passes, interval=interval):
                 with self.assertRaises(ValueError):
-                    gm.parse_mode_send_plan("burst", passes, interval, "8", "65")
+                    gm.parse_mode_send_plan("steady", passes, interval, "invalid", "invalid", "invalid")
 
     def test_recovered_429_is_described_as_bounded_retry_not_immediate_stop(self) -> None:
         hint = gm.activity_failure_hint({"status": 429, "accepted": False})

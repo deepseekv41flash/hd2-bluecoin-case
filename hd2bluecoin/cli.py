@@ -14,7 +14,7 @@ from .certs import CertificateError
 from .client import (
     DEFAULT_DELAY_SECONDS,
     DEFAULT_PASS_INTERVAL_SECONDS,
-    DEFAULT_BATCH_SIZE, DEFAULT_BATCH_COOLDOWN_SECONDS, DEFAULT_MAX_RATE_LIMIT_RETRIES,
+    DEFAULT_BATCH_SIZE, DEFAULT_BATCH_COUNT, DEFAULT_BATCH_COOLDOWN_SECONDS, DEFAULT_MAX_RATE_LIMIT_RETRIES,
     DEFAULT_RATE_LIMIT_COOLDOWN_SECONDS,
     DEFAULT_REWARD_MIX_ID,
     HOST,
@@ -72,7 +72,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--out", help="optional path for the sanitized JSON run report; keep it outside the repo")
     p.add_argument("--timeout", type=float, default=20.0, help="per-request timeout seconds (default 20)")
     p.add_argument("--delay", type=float, default=DEFAULT_DELAY_SECONDS, help="pause within a multi-request pass (single selected reward sends no intra-pass delay; accepted for compatibility)")
-    p.add_argument("--passes", type=int, default=1, help=f"number of sequential passes with the same token (1..{MAX_PASSES}, default 1); one POST per pass")
+    p.add_argument("--passes", type=int, default=None, help=f"steady-only rounds with the same token (1..{MAX_PASSES}, default 1); one POST per pass; omitted in burst")
     p.add_argument(
         "--mix-id", "--reward-mix-id", dest="mix_id", type=int, choices=KNOWN_REWARD_MIX_IDS,
         default=DEFAULT_REWARD_MIX_ID, metavar="MIX_ID",
@@ -83,13 +83,14 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     p.add_argument(
-        "--pass-interval", type=float, default=DEFAULT_PASS_INTERVAL_SECONDS,
-        help="pause after a fully rewarded pass before the next pass (0..300s, default 25s)",
+        "--pass-interval", type=float, default=None,
+        help="steady-only pause after a rewarded pass (0..300s, default 25s); rejected in burst",
     )
     p.add_argument("--confirm-send", action="store_true", help="actually send the explicitly requested passes")
     p.add_argument("--send-mode", choices=("steady", "burst"), default="steady", help="steady: one pass spaced by pass-interval; burst: short consecutive batches followed by a long measured cooldown")
-    p.add_argument("--batch-size", type=int, default=DEFAULT_BATCH_SIZE, help="burst mode passes per batch (default 8, below observed 9-success boundary)")
-    p.add_argument("--batch-cooldown", type=float, default=DEFAULT_BATCH_COOLDOWN_SECONDS, help="burst mode seconds after a full batch (default 65)")
+    p.add_argument("--batch-size", type=int, default=None, help="burst-only passes per batch (1..20, default 8, below observed 9-success boundary)")
+    p.add_argument("--batch-count", type=int, default=None, help="burst-only number of full batches (1..20, default 1); total rounds = batch-size x batch-count <= 20")
+    p.add_argument("--batch-cooldown", type=float, default=None, help="burst-only seconds after each full batch before the next (default 65)")
     p.add_argument("--rate-limit-cooldown", type=float, default=DEFAULT_RATE_LIMIT_COOLDOWN_SECONDS, help="seconds to wait after HTTP 429 before retrying the pending pass (default 65)")
     p.add_argument("--max-rate-limit-retries", type=int, default=DEFAULT_MAX_RATE_LIMIT_RETRIES, help="bounded auto-waits after HTTP 429 per run (0..10, default 3; 0 restores immediate stop)")
     p.add_argument("--json", action="store_true", help="print machine-readable sanitized JSON")
@@ -167,7 +168,7 @@ def _print_plan(plan: dict) -> None:
     print(f"reward     : selected mixId {plan.get('reward_mix_id')} (one reward type per pass)")
     print(f"activities : {len(plan['activities'])} -> " + ", ".join(str(x) for x in plan["activities"]))
     if plan.get('send_mode') == 'burst':
-        print(f"send mode  : burst; batch_size={plan.get('batch_size')}, batch_cooldown={plan.get('batch_cooldown_seconds'):g}s (no intra-batch pause)")
+        print(f"send mode  : burst; batch_size={plan.get('batch_size')}, batch_count={plan.get('batch_count')}, batch_cooldown={plan.get('batch_cooldown_seconds'):g}s (total rounds = batch_size × batch_count = {plan.get('passes_requested')}; no intra-batch pause)")
     else:
         print(f"send mode  : steady; cooldown between rewarded passes: {plan['pass_interval_seconds']:g}s")
     if plan.get("max_rate_limit_retries", 0) == 0:
@@ -216,10 +217,38 @@ def _print_report(report: dict) -> None:
     if report.get("rate_limited"):
         print(f"rate_limit : HTTP 429 observed {report.get('rate_limit_events', 0)} time(s); completed bounded wait(s) {report.get('rate_limit_waits', 0)}; retry limit {report.get('max_rate_limit_retries', 0)}")
     if report.get("send_mode") == "burst":
-        print(f"send mode  : burst; batch_size={report.get('batch_size')}, batch_cooldown={report.get('batch_cooldown_seconds'):g}s")
+        print(f"send mode  : burst; batch_size={report.get('batch_size')}, batch_count={report.get('batch_count')}, batch_cooldown={report.get('batch_cooldown_seconds'):g}s")
     if report["stopped_reason"]:
         print(f"stopped    : {report['stopped_reason']}")
     print(f"result     : ok={report['ok']}")
+
+
+def _resolve_cli_send_policy(args) -> dict:
+    """Validate mode-only CLI inputs and derive the total passes for burst."""
+    common = dict(rate_limit_cooldown=args.rate_limit_cooldown, max_rate_limit_retries=args.max_rate_limit_retries)
+    if args.send_mode == "burst":
+        if args.passes is not None:
+            raise ClientError("--passes is steady-only; in burst use --batch-size and --batch-count (total rounds = batch_size * batch_count)")
+        if args.pass_interval is not None:
+            raise ClientError("--pass-interval is steady-only; burst uses --batch-cooldown")
+        batch_size = DEFAULT_BATCH_SIZE if args.batch_size is None else args.batch_size
+        batch_count = DEFAULT_BATCH_COUNT if args.batch_count is None else args.batch_count
+        batch_cooldown = DEFAULT_BATCH_COOLDOWN_SECONDS if args.batch_cooldown is None else args.batch_cooldown
+        validate_send_policy(
+            send_mode="burst", batch_size=batch_size, batch_count=batch_count,
+            batch_cooldown=batch_cooldown, **common,
+        )
+        return {"passes": batch_size * batch_count, "pass_interval": DEFAULT_PASS_INTERVAL_SECONDS,
+                "batch_size": batch_size, "batch_count": batch_count,
+                "batch_cooldown": float(batch_cooldown), **common}
+    for flag, value in (("--batch-size", args.batch_size), ("--batch-count", args.batch_count), ("--batch-cooldown", args.batch_cooldown)):
+        if value is not None:
+            raise ClientError(f"{flag} is burst-only; select --send-mode burst or omit it in steady")
+    passes = 1 if args.passes is None else args.passes
+    interval = DEFAULT_PASS_INTERVAL_SECONDS if args.pass_interval is None else args.pass_interval
+    validate_send_policy(send_mode="steady", **common)
+    return {"passes": passes, "pass_interval": interval, "batch_size": None, "batch_count": None,
+            "batch_cooldown": None, **common}
 
 
 def _cmd_redeem(args) -> int:
@@ -229,14 +258,11 @@ def _cmd_redeem(args) -> int:
         keyblock = _resolve_keyblock(args)
         selected_activity = activity_for_reward_mix(args.mix_id)
         selected_activities = (selected_activity,)
+        policy = _resolve_cli_send_policy(args)
         validate_run_inputs(
             token=token, ua=args.ua, key_id=args.key_id, keyblock=keyblock,
             activities=selected_activities, timeout=args.timeout, delay=args.delay,
-            passes=args.passes, pass_interval=args.pass_interval,
-        )
-        validate_send_policy(
-            send_mode=args.send_mode, batch_size=args.batch_size, batch_cooldown=args.batch_cooldown,
-            rate_limit_cooldown=args.rate_limit_cooldown, max_rate_limit_retries=args.max_rate_limit_retries,
+            passes=policy["passes"], pass_interval=policy["pass_interval"],
         )
         if args.saved_token:
             saved_probe = probe_token(token=token, keyblock=keyblock, ua=args.ua, key_id=args.key_id, timeout=args.timeout)
@@ -262,13 +288,14 @@ def _cmd_redeem(args) -> int:
             "keyblock_bytes": len(keyblock),
             "reward_mix_id": args.mix_id,
             "activities": list(selected_activities),
-            "passes_requested": args.passes,
-            "pass_interval_seconds": float(args.pass_interval),
-            "send_mode": args.send_mode, "batch_size": args.batch_size if args.send_mode == "burst" else None,
-            "batch_cooldown_seconds": float(args.batch_cooldown) if args.send_mode == "burst" else None,
+            "passes_requested": policy["passes"],
+            "pass_interval_seconds": float(policy["pass_interval"]) if args.send_mode == "steady" else None,
+            "send_mode": args.send_mode, "batch_size": policy["batch_size"],
+            "batch_count": policy["batch_count"],
+            "batch_cooldown_seconds": policy["batch_cooldown"],
             "rate_limit_cooldown_seconds": float(args.rate_limit_cooldown), "max_rate_limit_retries": args.max_rate_limit_retries,
-            "max_requests": len(selected_activities) * args.passes,
-            "max_http_attempts_without_429": len(selected_activities) * args.passes + args.max_rate_limit_retries,
+            "max_requests": len(selected_activities) * policy["passes"],
+            "max_http_attempts_without_429": len(selected_activities) * policy["passes"] + args.max_rate_limit_retries,
             "saved_token_probe": saved_probe,
         }
         if args.json:
@@ -278,14 +305,16 @@ def _cmd_redeem(args) -> int:
         return 0
 
     if not args.json:
-        mode_text = (f"burst mode: batches of up to {args.batch_size} passes back-to-back, {args.batch_cooldown:g}s cooldown after each full batch" if args.send_mode == "burst" else f"steady mode: {args.pass_interval:g}s cooldown between rewarded passes")
+        mode_text = (f"burst mode: {policy['batch_size']} passes per batch x {policy['batch_count']} batches = {policy['passes']} total passes back-to-back, {policy['batch_cooldown']:g}s cooldown after each full batch before the next" if args.send_mode == "burst" else f"steady mode: {policy['pass_interval']:g}s cooldown between rewarded passes")
         retry_text = ("HTTP 429 stops immediately (max 0 waits/run)." if args.max_rate_limit_retries == 0 else f"HTTP 429 waits {args.rate_limit_cooldown:g}s and retries the pending pass (max {args.max_rate_limit_retries} waits/run).")
-        intro = (f"Sending {args.passes} sequential pass(es) with the same session token: one signed ActivityV2 POST per pass for selected reward mixId {args.mix_id} (activity {selected_activity}); {mode_text}. " + retry_text + " Other failures stop.")
+        intro = (f"Sending {policy['passes']} sequential pass(es) with the same session token: one signed ActivityV2 POST per pass for selected reward mixId {args.mix_id} (activity {selected_activity}); {mode_text}. " + retry_text + " Other failures stop.")
         print(intro, flush=True)
-        if args.send_mode == "steady" and args.passes > 1 and args.pass_interval < DEFAULT_PASS_INTERVAL_SECONDS:
-            print(f"warning: pass cooldown {args.pass_interval:g}s is below the measured-safe default {DEFAULT_PASS_INTERVAL_SECONDS:g}s; HTTP 429 is more likely.", flush=True)
-        if args.send_mode == "burst" and args.batch_cooldown < 60:
-            print(f"warning: batch cooldown {args.batch_cooldown:g}s is below the observed full-recovery range (~58-60s); risk of 429/partial recovery.", flush=True)
+        if args.send_mode == "steady" and policy["passes"] > 1 and policy["pass_interval"] < DEFAULT_PASS_INTERVAL_SECONDS:
+            print(f"warning: pass cooldown {policy['pass_interval']:g}s is below the measured-safe default {DEFAULT_PASS_INTERVAL_SECONDS:g}s; HTTP 429 is more likely.", flush=True)
+        if args.send_mode == "burst" and policy["batch_cooldown"] < 60:
+            print(f"warning: batch cooldown {policy['batch_cooldown']:g}s is below the observed full-recovery range (~58-60s); risk of 429/partial recovery.", flush=True)
+        if args.send_mode == "burst" and policy["batch_size"] >= 9:
+            print(f"warning: batch size {policy['batch_size']} reaches the observed 9-success failure boundary; default {DEFAULT_BATCH_SIZE} leaves margin.", flush=True)
     def _cli_progress(event: dict) -> None:
         if args.json: return
         if event.get("event") == "cooldown":
@@ -299,9 +328,10 @@ def _cmd_redeem(args) -> int:
         report = redeem_passes(
             token=token, keyblock=keyblock, ua=args.ua, key_id=args.key_id,
             timeout=args.timeout, delay=args.delay,
-            passes=args.passes, pass_interval=args.pass_interval,
-            reward_mix_id=args.mix_id, send_mode=args.send_mode, batch_size=args.batch_size,
-            batch_cooldown=args.batch_cooldown, rate_limit_cooldown=args.rate_limit_cooldown,
+            passes=policy["passes"], pass_interval=policy["pass_interval"],
+            reward_mix_id=args.mix_id, send_mode=args.send_mode, batch_size=policy["batch_size"] if args.send_mode == "burst" else DEFAULT_BATCH_SIZE,
+            batch_cooldown=policy["batch_cooldown"] if policy["batch_cooldown"] is not None else DEFAULT_BATCH_COOLDOWN_SECONDS,
+            rate_limit_cooldown=args.rate_limit_cooldown,
             max_rate_limit_retries=args.max_rate_limit_retries, progress=_cli_progress,
         )
     except ClientError as exc:

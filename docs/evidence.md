@@ -570,3 +570,21 @@
 - **发布分包（同已验证便携目录派生，未重编译，各自解压smoke通过）**：GUI-only 980 entries、15,455,521 bytes、SHA-256 `52287de002b3b624480ec1441719c0aed3e73e8713054af7db051dd8a7291a86`；CLI-only 980 entries、15,260,184 bytes、SHA-256 `1108837005fdf8362f8351c16c2c6625fdde07458fe612aea365cbd566418f68`。私有暂存脚本从同一目录派生并写清单，三包sha256sum -c OK；`SHA256SUMS.txt`359 bytes、SHA-256 `00c90568d0463329667be1453a8213a193dea9231c958363e30a063fa4c5b72a`。
 - 测试过程：源码全量首次运行遇旧`RelayDrainTests.test_stop_grace_keeps_accepted_tunnel_until_peer_closes` Windows时序断言偶发失败，隔离/改动组通过，随后全量189项OK；clean-tree构建内置全量再次OK。该旧问题未改代理或测试。
 - **发布/API核对**：文档提交`32b40d9`的CI run `52898840187` success；已发布GitHub pre-release `v0.5.0-alpha.2`（release id `504889985`，`isDraft=false`、`isPrerelease=true`、publishedAt `2026-12-31T04:12:19Z`，target/tag ref `32b40d984da8e610f6eacfd5df9f42b853f1c64e`，URL https://github.com/deepseekv41flash/hd2-bluecoin-case/releases/tag/v0.5.0-alpha.2 ）。四资产均state=uploaded，服务端digest/size与本地、发布说明逐一一致：portable id975844401、17,605,111 bytes；CLI-only id975846112、15,260,184 bytes；GUI-only id975860019、15,455,521 bytes；SHA256SUMS id975843994、359 bytes。发布经持久草稿+GitHub上传API逐个完成，未重建或修改已验证归档；新GUI流程仍未实机live。
+
+## 15. 0.5.0-alpha.3：按模式禁用控件与burst每批条数×批次数（2026-12-31，离线）
+
+### 15.1 反馈与变更
+
+- 用户指出：应“按模式禁用不适用的控件”；新模式基础参数应是“每批条数”和“批次数”，总轮数=每批条数×批次数，不应当是基础输入。alpha.2虽在文案写明burst忽略轮间冷却，却仍让两组输入可编辑，且依旧用总轮数作为burst基础参数，属界面与参数模型缺陷。
+- GUI：`steady`启用轮数/轮间冷却，禁用每批条数/批次数/批后冷却；`burst`反之。只读派生标签实时显示`总轮数 = 每批a条 × b批 = a*b轮`，超20标上限；不显示轮数输入依赖。burst每批1–20、批次数1–20、乘积≤20（默认8×1=8轮）；每批完整，无尾批。确认框显示乘法公式/总轮数；每批≥9条与批后冷却<60s均有警告。`parse_mode_send_plan`只校验当前模式字段，忽略禁用字段的陈旧/非法值；返回burst passes=乘积、pass_interval=None、batch_count。
+- CLI：burst只用`--batch-size`×`--batch-count`（默认8×1=8）派生总passes；`--passes`/`--pass-interval`显式用于burst退出2；steady显式`--batch-size/--batch-count/--batch-cooldown`退出2。dry-run JSON与报告含batch_count；burst pass_interval_seconds=null，低层仍接收默认25供兼容但忽略。每批≥9或冷却<60s提示警告。报告`batch_count`新增并纳入脱敏白名单；低层通用`redeem_passes(passes=…)`仍保留给内部/高级调用。
+- 未改：抓包、token保险库/探活、同会话反复测试、仅401/403失效门禁、429默认65s/3次；未新增/执行真实账号请求。
+
+### 15.2 验证与边界
+
+- 全量`python -X utf8 -m unittest discover -s tests -q`：**192项通过**（189+3）。新增：Tk控件模式切换disabled/normal/派生值/非法占位/切回保留；CLI batch-count范围、乘积上限、模式冲突退出2、默认/最大乘积、9条警告；client策略batch_count/乘积与报告字段。既有burst测试更新为完整批次（6轮=2×3、8轮=1×8等）。compileall/hygiene/diff-check通过。
+- 观察：测试期间`git diff --check`无输出；未做新GUI/CLI参数的真实账号或冻结手工交互live验证。
+
+### 15.3 冻结构建与发布
+
+- ALPHA3_BUILD_RECORD

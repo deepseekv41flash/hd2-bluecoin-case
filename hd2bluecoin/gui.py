@@ -28,7 +28,7 @@ from .capture import (
 from .client import (
     DEFAULT_DELAY_SECONDS, DEFAULT_PASS_INTERVAL_SECONDS, DEFAULT_REWARD_MIX_ID,
     DEFAULT_RATE_LIMIT_COOLDOWN_SECONDS, DEFAULT_MAX_RATE_LIMIT_RETRIES,
-    DEFAULT_BATCH_SIZE, DEFAULT_BATCH_COOLDOWN_SECONDS,
+    DEFAULT_BATCH_SIZE, DEFAULT_BATCH_COUNT, DEFAULT_BATCH_COOLDOWN_SECONDS,
     LEGACY_KEY_ID, LEGACY_UA, MAX_PASSES, MEDALS_AVAILABLE_MIX_ID, MEDALS_TOTAL_MIX_ID,
     REQUISITION_MIX_ID, SUPER_CREDITS_MIX_ID, activity_for_reward_mix, redeem_passes,
     probe_token, validate_run_inputs,
@@ -134,7 +134,12 @@ class BlueCoinApp:
         self.reward_choice_var = tk.StringVar(master=root, value=DEFAULT_REWARD_LABEL)
         self.send_mode_var = tk.StringVar(master=root, value=SEND_MODE_OPTIONS[0][1])
         self.batch_size_var = tk.StringVar(master=root, value=str(DEFAULT_BATCH_SIZE))
+        self.batch_count_var = tk.StringVar(master=root, value=str(DEFAULT_BATCH_COUNT))
         self.batch_cooldown_var = tk.StringVar(master=root, value=f"{DEFAULT_BATCH_COOLDOWN_SECONDS:g}")
+        self.total_rounds_var = tk.StringVar(master=root, value="")
+        self.batch_size_var.trace_add("write", self._refresh_round_total)
+        self.batch_count_var.trace_add("write", self._refresh_round_total)
+        self.send_mode_var.trace_add("write", self._refresh_mode_controls)
         self.save_token_var = tk.BooleanVar(master=root, value=False)
         self.send_mode: str = DEFAULT_SEND_MODE
         self.send_batch_size: int | None = None
@@ -609,6 +614,45 @@ class BlueCoinApp:
         self._add("只读取你本机的 helldivers2.exe；这一步不联网，也不会发送任何请求。", size=10,
                   fg=COLORS["muted"])
 
+    def _selected_send_mode_key(self) -> str:
+        key = self.send_mode_var.get()
+        for candidate, label in SEND_MODE_OPTIONS:
+            if key == label:
+                return candidate
+        return key
+
+    def _refresh_round_total(self, *_args) -> None:
+        """Show burst's derived total rounds = batch size x batch count."""
+        if not hasattr(self, "batch_size_spin") or self._selected_send_mode_key() != "burst":
+            self.total_rounds_var.set("")
+            return
+        try:
+            batch_size = int(self.batch_size_var.get().strip())
+            batch_count = int(self.batch_count_var.get().strip())
+        except (TypeError, ValueError):
+            self.total_rounds_var.set("总轮数 = 每批条数 × 批次数 = —（请输入整数）")
+            return
+        total = batch_size * batch_count
+        suffix = f"（超过 {MAX_PASSES} 轮上限）" if total > MAX_PASSES or batch_size < 1 or batch_count < 1 else ""
+        self.total_rounds_var.set(f"总轮数 = 每批 {batch_size} 条 × {batch_count} 批 = {total} 轮{suffix}")
+
+    def _refresh_mode_controls(self, *_args) -> None:
+        """Enable only the parameters used by the selected send mode."""
+        if not hasattr(self, "passes_spin"):
+            self._refresh_round_total()
+            return
+        try:
+            if not self.passes_spin.winfo_exists():
+                return
+        except tk.TclError:
+            return
+        burst = self._selected_send_mode_key() == "burst"
+        for widget in (self.passes_spin, self.interval_spin):
+            widget.configure(state="disabled" if burst else "normal")
+        for widget in (self.batch_size_spin, self.batch_count_spin, self.batch_cooldown_spin):
+            widget.configure(state="normal" if burst else "disabled")
+        self._refresh_round_total()
+
     def _build_preview(self) -> None:
         self._add("同一会话的测试设置（可反复调整，无需重新抓取）", size=14, bold=True, pady=(2, 8))
         card, inner = self._card()
@@ -645,12 +689,18 @@ class BlueCoinApp:
         mode_row = tk.Frame(plan_inner, bg=COLORS["card"]); mode_row.pack(fill="x", pady=(0, 3))
         tk.Label(mode_row, text="发送模式", font=(FONT, 10), fg=COLORS["text"], bg=COLORS["card"]).pack(side="left")
         self.mode_combo = ttk.Combobox(mode_row, textvariable=self.send_mode_var, values=[label for _key, label in SEND_MODE_OPTIONS], state="readonly", font=(FONT, 10), width=48); self.mode_combo.pack(side="left", padx=(6, 12))
-        tk.Label(mode_row, text="批量（burst ≤20）", font=(FONT, 10), fg=COLORS["text"], bg=COLORS["card"]).pack(side="left")
-        self.batch_size_spin = tk.Spinbox(mode_row, from_=1, to=MAX_PASSES, textvariable=self.batch_size_var, width=4, font=(FONT, 10)); self.batch_size_spin.pack(side="left", padx=(5, 10))
-        tk.Label(mode_row, text="批后冷却 / 秒", font=(FONT, 10), fg=COLORS["text"], bg=COLORS["card"]).pack(side="left")
-        self.batch_cooldown_spin = tk.Spinbox(mode_row, from_=0, to=300, textvariable=self.batch_cooldown_var, width=5, font=(FONT, 10)); self.batch_cooldown_spin.pack(side="left", padx=(5, 0))
-        plan_row = tk.Frame(plan_inner, bg=COLORS["card"])
-        plan_row.pack(fill="x", pady=(0, 3))
+        tk.Label(mode_row, text="只启用当前模式参数", font=(FONT, 9), fg=COLORS["muted"], bg=COLORS["card"]).pack(side="left")
+        # Burst inputs: batch size x batch count -> total rounds is derived, never a base input.
+        burst_row = tk.Frame(plan_inner, bg=COLORS["card"]); burst_row.pack(fill="x", pady=(0, 3))
+        tk.Label(burst_row, text="每批条数（1–20）", font=(FONT, 10), fg=COLORS["text"], bg=COLORS["card"]).pack(side="left")
+        self.batch_size_spin = tk.Spinbox(burst_row, from_=1, to=MAX_PASSES, textvariable=self.batch_size_var, width=4, font=(FONT, 10)); self.batch_size_spin.pack(side="left", padx=(5, 10))
+        tk.Label(burst_row, text="批次数（1–20）", font=(FONT, 10), fg=COLORS["text"], bg=COLORS["card"]).pack(side="left")
+        self.batch_count_spin = tk.Spinbox(burst_row, from_=1, to=MAX_PASSES, textvariable=self.batch_count_var, width=4, font=(FONT, 10)); self.batch_count_spin.pack(side="left", padx=(5, 10))
+        tk.Label(burst_row, text="批后冷却 / 秒", font=(FONT, 10), fg=COLORS["text"], bg=COLORS["card"]).pack(side="left")
+        self.batch_cooldown_spin = tk.Spinbox(burst_row, from_=0, to=300, textvariable=self.batch_cooldown_var, width=5, font=(FONT, 10)); self.batch_cooldown_spin.pack(side="left", padx=(5, 10))
+        tk.Label(burst_row, textvariable=self.total_rounds_var, font=(FONT, 10, "bold"), fg=COLORS["accent"], bg=COLORS["card"]).pack(side="left")
+        # Steady inputs: rounds and per-round interval only.
+        plan_row = tk.Frame(plan_inner, bg=COLORS["card"]); plan_row.pack(fill="x", pady=(0, 3))
         tk.Label(plan_row, text="轮数（1–20）", font=(FONT, 10), fg=COLORS["text"],
                  bg=COLORS["card"]).pack(side="left")
         self.passes_spin = tk.Spinbox(
@@ -666,21 +716,23 @@ class BlueCoinApp:
         )
         self.interval_spin.pack(side="left", padx=(6, 12))
         self._add(
-            f"稳妥间隔（默认）：每轮成功后按轮间冷却（默认 {DEFAULT_PASS_INTERVAL_SECONDS:g}s）。"
-            f"短间隔连发后长等待：每批最多 {DEFAULT_BATCH_SIZE} 条（低于实测9条边界）连续发，批后冷却 {DEFAULT_BATCH_COOLDOWN_SECONDS:g}s；最多20轮。"
+            f"稳妥间隔（默认）：只设置轮数与轮间冷却（默认 {DEFAULT_PASS_INTERVAL_SECONDS:g}s），批量参数禁用。"
+            f"短间隔连发后长等待：只设置每批条数、批次数与批后冷却；总轮数=每批条数×批次数（最多20），批内连续发、每满批后冷却（默认{DEFAULT_BATCH_SIZE}条/批、{DEFAULT_BATCH_COOLDOWN_SECONDS:g}s）。"
             "HTTP 429 不再立即终止：等待约65s后对未成功的那一轮做有界重试（默认最多3次），仍失败则停；其他失败/空奖励即停。"
             "复用本次会话，每轮/重试都重新生成随机字段并重新签名。",
             size=9, fg=COLORS["muted"], bg=COLORS["card"], parent=plan_inner, pady=(0, 0), wraplength=820,
         )
         rules = (
             "• 每轮只请求所选 mixId 对应的那一个活动（1 条）；只有 HTTP 200、HashStatus: SignatureValid 且 rewards 非空才算成功\n"
-            "• 稳妥模式按轮间冷却；连发模式按批发送后长等待。HTTP 429 为可恢复限流：等待冷却并对同一待完成轮有界重发，超过重试上限才停；其他非200/空奖励/网络失败即停\n"
+            "• 稳妥模式：轮数为n则发送n轮，轮间按冷却等待。连发模式：每批a条×共b批=总轮数a×b，无“轮数”输入、批内不等待、每个满批后且在下一批前等待；不足整批不会出现。\n"
+            "• HTTP 429 为可恢复限流：等待冷却并对同一待完成轮有界重发，超过重试上限才停；其他非200/空奖励/网络失败即停\n"
             "• 每轮/每次429重试重新随机字段和签名；不并发、不发送 /Mission/end；奖励由服务器决定，只显示 mixId × amount\n"
             f"• 实测参考（单账号）：单批9条是失败边界，完整恢复约58–60s；默认选更保守的{DEFAULT_BATCH_SIZE}条/批、{DEFAULT_BATCH_COOLDOWN_SECONDS:g}s冷却"
         )
         rules_card, rules_inner = self._card()
         rules_card.pack(fill="x", pady=(0, 8))
         self._add(rules, size=10, bg=COLORS["card"], parent=rules_inner, pady=(0, 0))
+        self._refresh_mode_controls()
         row = self._button_row()
         send_label = "确认再次发送（按上方设置）" if self.session_runs else "确认发送（按上方轮数）"
         self._primary(row, send_label, self._confirm_and_send)
@@ -1231,19 +1283,24 @@ class BlueCoinApp:
     def _confirm_and_send(self) -> None:
         if self.busy or self.token is None or self.keyblock is None: return
         try:
-            plan = gm.parse_mode_send_plan(self.send_mode_var.get(), self.passes_var.get(), self.pass_interval_var.get(), self.batch_size_var.get(), self.batch_cooldown_var.get())
+            plan = gm.parse_mode_send_plan(self.send_mode_var.get(), self.passes_var.get(), self.pass_interval_var.get(), self.batch_size_var.get(), self.batch_count_var.get(), self.batch_cooldown_var.get())
             mix_id = self._selected_reward_mix_id(); activity_id = activity_for_reward_mix(mix_id)
         except ValueError as exc:
             messagebox.showwarning("发送设置无效", str(exc), parent=self.root); return
         passes=plan["passes"]; mode=plan["mode"]; label=REWARD_LABELS[mix_id]
         medal_note=("（注意：奖章的两个 mixId 来自同一个活动；选其中任意一项都只发送一次活动 170839374，响应仍会同时包含可用奖章与累计总数两项。）\n\n" if mix_id in (MEDALS_AVAILABLE_MIX_ID, MEDALS_TOTAL_MIX_ID) else "")
         if mode == "burst":
-            pace = f"短间隔连发后长等待：每批最多 {plan['batch_size']} 条连续发送，批后冷却 {plan['batch_cooldown']:g} 秒"
-            warn = f"• 注意：批后冷却低于实测完整恢复范围约58–60秒，可能触发429或只恢复部分额度\n" if plan['batch_cooldown'] < 60 else ""
+            pace = (f"短间隔连发后长等待：每批 {plan['batch_size']} 条 × {plan['batch_count']} 批 = 总轮数 {passes}，"
+                    f"批内连续发送，每个满批后（下一批前）冷却 {plan['batch_cooldown']:g} 秒")
+            warn = ""
+            if plan["batch_cooldown"] < 60:
+                warn += "• 注意：批后冷却低于实测完整恢复范围约58–60秒，可能触发429或只恢复部分额度\n"
+            if plan["batch_size"] >= 9:
+                warn += "• 注意：每批9条及以上达到观察到的失败边界，不保证整批成功；默认8条/批留余量\n"
         else:
             pace = f"稳妥间隔：每轮成功后等待 {plan['pass_interval']:g} 秒"
             warn = f"• 注意：轮间冷却低于实测安全默认 {DEFAULT_PASS_INTERVAL_SECONDS:g} 秒，更容易触发 HTTP 429\n" if passes > 1 and plan['pass_interval'] < DEFAULT_PASS_INTERVAL_SECONDS else ""
-        title = "确认发送一次（仅 1 条）" if passes == 1 else (f"确认短间隔连发 {passes} 轮（每批≤{plan['batch_size']}，长冷却）" if mode == "burst" else f"确认连续发送 {passes} 轮")
+        title = "确认发送一次（仅 1 条）" if passes == 1 else (f"确认短间隔连发：每批 {plan['batch_size']} 条 × {plan['batch_count']} 批 = {passes} 轮" if mode == "burst" else f"确认连续发送 {passes} 轮")
         message = (
             f"将复用同一会话发送 {passes} 轮，每轮只发送所选的一种奖励：\n{label}\n"
             f"对应活动：{activity_id}；每轮仅 1 条签名 POST，计划成功 {passes} 条，不会同时发送另外两个活动。\n\n" + medal_note +
@@ -1261,8 +1318,9 @@ class BlueCoinApp:
         if self.busy or self.token is None or self.keyblock is None:
             return
         try:
-            plan = gm.parse_mode_send_plan(self.send_mode_var.get(), self.passes_var.get(), self.pass_interval_var.get(), self.batch_size_var.get(), self.batch_cooldown_var.get())
-            passes=plan["passes"]; interval=plan["pass_interval"]; mode=plan["mode"]
+            plan = gm.parse_mode_send_plan(self.send_mode_var.get(), self.passes_var.get(), self.pass_interval_var.get(), self.batch_size_var.get(), self.batch_count_var.get(), self.batch_cooldown_var.get())
+            passes=plan["passes"]; mode=plan["mode"]
+            interval=plan["pass_interval"] if plan["pass_interval"] is not None else DEFAULT_PASS_INTERVAL_SECONDS
             mix_id = self._selected_reward_mix_id(); activity_id = activity_for_reward_mix(mix_id)
         except ValueError as exc:
             messagebox.showwarning("发送设置无效", str(exc), parent=self.root); return
@@ -1279,9 +1337,11 @@ class BlueCoinApp:
         self.send_cancel_event = threading.Event()
         cancel_event = self.send_cancel_event
         self.phase = "sending"
+        interval_note = (f"pass_interval={plan['pass_interval']:g}s"
+                         if plan["pass_interval"] is not None else "pass_interval=ignored")
         self._add_diag(
-            f"[ui] user confirmed {passes} pass(es), mode={mode}, pass_interval={interval:g}s, "
-            f"batch_size={plan['batch_size']}, batch_cooldown={plan['batch_cooldown']}, "
+            f"[ui] user confirmed {passes} pass(es), mode={mode}, {interval_note}, "
+            f"batch_size={plan['batch_size']}, batch_count={plan['batch_count']}, batch_cooldown={plan['batch_cooldown']}, "
             f"reward_mix_id={mix_id}, activity_id={activity_id}, session_run={self.session_runs}"
         )
         self._render()
@@ -1506,6 +1566,7 @@ class BlueCoinApp:
         self.pass_interval_var.set(f"{DEFAULT_PASS_INTERVAL_SECONDS:g}")
         self.send_mode_var.set(SEND_MODE_OPTIONS[0][1])
         self.batch_size_var.set(str(DEFAULT_BATCH_SIZE))
+        self.batch_count_var.set(str(DEFAULT_BATCH_COUNT))
         self.batch_cooldown_var.set(f"{DEFAULT_BATCH_COOLDOWN_SECONDS:g}")
         self.save_token_var.set(False)
         self.vault_saved_for_session = False

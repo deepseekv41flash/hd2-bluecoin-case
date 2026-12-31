@@ -32,9 +32,9 @@ HD2 BlueCoin Case — Windows x64 便携版
    （mixId 2254107389 → 活动 2140130854），也可选奖章余额（1276729503）、
    奖章累计总数（2398121714，与奖章余额是同一活动，服务器同时返回两项）或
    申购点（3608481516 → 活动 1967761220）。每轮只发所选奖励的一条签名 POST，
-   不会同时发送其他奖励。轮数设为 1–20；发送模式可选“稳妥间隔”（默认，每轮成功后等 25 秒）
+   不会同时发送其他奖励。稳妥模式设置轮数1–20和轮间冷却；切换模式后只启用当前模式控件，另一组显示为禁用（不参与发送）。
    或“短间隔连发后长等待”（每批默认 8 条连续发、批后冷却默认 65 秒，可在界面改批大小和批后冷却；最后一批不等）。
-   点“确认发送（按上方轮数）”后还需在确认框再次确认；确认框会写明所选 mixId/活动、模式、每批大小、冷却和轮数。
+   点“确认发送”或复测时的“确认再次发送”后还需确认；确认框会显示所选mixId/活动、模式、burst乘法公式/总轮数、批后冷却、重试上限。
    默认 HTTP 429 会冷却 65 秒后重试同一待完成轮，整次运行最多等 3 次；重试预算用尽才停。其他失败、空奖励仍立即停，不重试。
 7. 顶部流程是“1 获取会话 → 2 预演设置 ⇄ 3 发送 / 结果”：抓取与签名材料加载只做一次，测试阶段可反复循环。
    结果页标明“第N次测试”，逐项显示轮次、实际HTTP尝试（含429）、成功数、HTTP/HashStatus/奖励与最终原因；429恢复会注明等待重试次数。
@@ -67,7 +67,8 @@ token、X-Signature、请求字段、账号 ID、原始响应或 keyblock。
 • 当前构建面向 build 47662 的签名材料布局；游戏更新后可能报“不兼容”。
 • 本构建未做代码签名。Windows SmartScreen 或安全软件可能提示未知发布者；
   请只从项目官方仓库的 Releases 获取，并用 SHA256SUMS.txt 核对校验值。
-• 0.5.0-alpha.2：GUI测试阶段由四个单向页面改为可循环工作台：一次获取token后，结果页“继续用当前会话测试”可保留同一内存会话反复修改计划并发送；仅明确结束、关闭、401/403或重新登录失效才需重新获取。新增7项Tk/模型测试共189项通过、冻结离线smoke通过；仅GUI/文档改动，未对新流程做真实账号live。
+• 0.5.0-alpha.3：GUI按发送模式启用/禁用输入。稳妥间隔只用“轮数/轮间冷却”；burst只用“每批条数/批次数/批后冷却”，总轮数只读显示=每批条数×批次数（≤20，无不足一批的尾批）。CLI burst用--batch-size×--batch-count，--passes/--pass-interval在burst报错退出2；反向也不接受批量flag。已通过192项离线测试，未实机live。
+• 0.5.0-alpha.2（历史）：GUI测试阶段由四个单向页面改为可循环工作台：一次获取token后，结果页“继续用当前会话测试”可保留同一内存会话反复修改计划并发送；仅明确结束、关闭、401/403或重新登录失效才需重新获取。新增7项Tk/模型测试共189项通过、冻结离线smoke通过；仅GUI/文档改动，未对新流程做真实账号live。
 • 0.5.0-alpha.1（历史）：新增 HTTP429 有界等待重试（默认等65秒、整次运行最多3次；0次恢复即停）、稳妥间隔 / burst 短间隔连发后长等待（默认每批8条、批后65秒），以及显式选择的 Windows DPAPI token 保险库、签名只读探活与复用（CLI/GUI）。已通过182项离线测试、真实DPAPI本机临时路径往返与冻结离线冒烟；尚未对新发送策略/线上探活/保险库复用做真实账号产品级live。
 • 0.4.0-alpha.2：GUI 抓到 token 后显示可关闭游戏提示；发送默认仍当时为429即停（历史）。
 • 0.4.0-alpha.1：每轮单选奖励mixId（历史）。
@@ -96,7 +97,7 @@ token、X-Signature、请求字段、账号 ID、原始响应或 keyblock。
   .\hd2-bluecoin.exe capture --out <仓外私有 token 文件> --launch-game --timeout 180
   .\hd2-bluecoin.exe redeem --token-file <同上> --confirm-send --out <仓外私有报告.json>   # 默认单选超级货币1条，steady；429默认等65s最多重试3次
   .\hd2-bluecoin.exe redeem --token-file <同上> --mix-id 3608481516 --passes 3 --confirm-send   # 稳妥模式每轮1条，轮间25s
-  .\hd2-bluecoin.exe redeem --token-file <同上> --passes 5 --send-mode burst --batch-size 2 --batch-cooldown 65 --confirm-send   # 每批2条，满批后等65s
+  .\hd2-bluecoin.exe redeem --token-file <同上> --send-mode burst --batch-size 2 --batch-count 3 --batch-cooldown 65 --confirm-send   # 每批2条×3批=6轮，满批后等65s
   .\hd2-bluecoin.exe redeem --token-file <同上> --passes 5 --max-rate-limit-retries 0 --confirm-send   # 显式恢复429立即停止
   .\hd2-bluecoin.exe capture --out <同上> --launch-game --save-token   # 额外写入显式选择的DPAPI保险库
   .\hd2-bluecoin.exe token status

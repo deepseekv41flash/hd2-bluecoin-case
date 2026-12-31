@@ -6,11 +6,32 @@
 >
 > **前基线提交**：`fb54720b100205a5702f3a04366d382d1b8b3fd0`（`0.2.0-rc.1`）；rc.2 的代码/构建提交为 `59748bf96fab28d057d405543112ea091442d043`，最终文档提交以 `git log` 为准；下方 rc.1/0.2.0 记录保留为已验证基线
 >
-> **当前版本与形态**：`0.5.0-alpha.2`（在0.5.0-alpha.1的429有界重试、稳妥/burst与DPAPI token保险库上，GUI改为一次获取会话、同一内存token反复调整计划测试的工作台）。Python3.11+ / Windows CLI+Tk GUI+PyInstaller onedir。源码测试**189项通过**；前版v0.5.0-alpha.1及更早保留历史。**新发送策略、线上探活、保险库复用及本轮GUI复测流程均未做真实账号产品级live**；冻结smoke为离线，仅证明包能初始化/合成UUIDDPAPI往返等。未签名、无自动更新。
+> **当前版本与形态**：`0.5.0-alpha.3`（alpha.2同会话反复测试工作台之上：GUI/CLI按发送模式禁用/拒绝不适用参数，burst只用每批条数×批次数并自动推导总轮数≤20、完整批次，报告含batch_count；继承429/连发/DPAPI保险库）。源码测试**192项通过**；前版alpha.2及更早保留历史。未对新参数交互、新发送策略、线上探活或保险库复用做产品级实机live；未签名无自动更新。
 
 这份文档给下一会话或下一位维护者直接接手用。聊天记录不是前提；先读本文，再按需查 [README](../README.md)、[SECURITY](../SECURITY.md)、[evidence](evidence.md)、[CHANGELOG](../CHANGELOG.md) 和源码。
 
-## 0.5.0-alpha.2 最新交接（2026-12-31，优先阅读）
+## 0.5.0-alpha.3 最新交接（2026-12-31，优先阅读）
+
+> 本段优先于历史。用户要求：按模式禁用不适用控件；burst基础参数改为每批条数×批次数，总轮数=乘积不是基础输入。
+
+### 实现
+
+- **GUI gui.py**：新增`batch_count_var`（默认`DEFAULT_BATCH_COUNT=1`）与只读`total_rounds_var`；`_selected_send_mode_key/_refresh_round_total/_refresh_mode_controls`由mode/batch_size/batch_count StringVar trace触发。稳态：轮数/轮间normal，批量/批数/冷却disabled；burst反之，只读显示乘法公式及超限提示。`_refresh_mode_controls`检查`passes_spin.winfo_exists()`防止已销毁预览控件trace抛TclError。预演布局拆分burst_row与steady_row，确认框burst写明`每批a条 × b批 = 总轮数a*b`，≥9条/冷却<60s警告；`_start_sending`burst传乘积总passes，pass_interval默认25仅给低层忽略，diag`pass_interval=ignored,batch_size,batch_count,batch_cooldown`；结果仍显示总轮数。重置恢复模式steady、batch_size8、batch_count1、batch_cooldown65、passes1、interval25。
+- **gui_model.py**：`parse_mode_send_plan(mode,passes_text,interval_text,batch_size_text,batch_count_text,batch_cooldown_text)`。steady只调用`parse_send_plan`并忽略全部批量字段；burst只解析batch_size 1–20、batch_count 1–20、batch_cooldown0–300，乘积>20抛“每批条数 × 批次数不能超过20轮…”，总passes=乘积、pass_interval=None、batch_size/batch_count/batch_cooldown返回；忽略禁用轮数/轮间值。sanitize_report保留batch_count。
+- **client.py**：`DEFAULT_BATCH_COUNT=1`；`validate_send_policy`新增可选batch_count（1–20整数且乘积≤20）；报告新增batch_count（低层部分批次为向上取整兼容，产品路径精确乘积），burst报告pass_interval_seconds=None；`redeem_passes`低层仍接受总passes用于内部/高级调用，GUI/CLI不再把轮数作为burst基础输入。
+- **cli.py**：新增`--batch-count`；passes/pass-interval/batch参数parser默认None，由`_resolve_cli_send_policy`按模式解析。burst拒绝显式--passes/--pass-interval，默认8×1=8或显式batch_size×batch_count；steady拒绝显式批量flags，默认passes1/interval25。dry-run JSON/报告含batch_count、burst pass_interval null；确认kwargs passes=乘积、pass_interval默认25低层忽略；批量≥9/冷却<60警告；intro/dry-run显示乘法公式。
+- **未改**：抓包、同会话复测循环、401/403失效门禁、429默认、DPAPI保险库/探活。
+
+### 验证边界
+
+- 源码离线：**192项unittest通过**（189+3），compileall/hygiene/diff-check通过；详见evidence §15。FakeBackend/mock，无真实账号/手工冻结GUI交互live。
+- 默认burst 8×1=8轮；每批条数≥9有风险警告，9是历史失败边界并非安全配额。总轮数上限20；输入批量例如9×3=27会在派生标签标超限且确认/发送被参数解析拒绝。
+
+### 构建与发布记录
+
+- HANDOFF_ALPHA3_PENDING
+
+## 0.5.0-alpha.2 交接（2026-12-31，历史）
 
 > 本段优先于下方所有历史。用户反馈“GUI是四个单向推进页面不合理；一次获取token可跑多轮测试，只要期间不重新登录使原token失效”。已按此将测试阶段重构为可循环工作台；以下为本轮实现与边界，构建/发布实际结果见末。
 

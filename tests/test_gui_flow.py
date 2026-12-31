@@ -544,26 +544,28 @@ class GuiFlowTests(unittest.TestCase):
         self._pump(lambda: app.phase == "preview" and not app.busy)
         self.backend.report = sample_report()
         app.send_mode_var.set(dict(gui.SEND_MODE_OPTIONS)["burst"])
-        app.passes_var.set("5")
+        # Steady-only values are ignored in burst, even if stale/invalid programmatically.
+        app.passes_var.set("not-a-round-count")
+        app.pass_interval_var.set("-9")
         app.batch_size_var.set("2")
+        app.batch_count_var.set("3")
         app.batch_cooldown_var.set("60")
-        app.pass_interval_var.set("7")
         with mock.patch.object(gui.messagebox, "askyesno", return_value=True) as ask:
             app._confirm_and_send()
         ask.assert_called_once()
         title = ask.call_args.kwargs.get("title", "")
         message = ask.call_args.kwargs.get("message", "")
-        self.assertIn("确认短间隔连发 5 轮", title)
-        self.assertIn("每批最多 2 条", message)
-        self.assertIn("批后冷却 60 秒", message)
+        self.assertIn("确认短间隔连发：每批 2 条 × 3 批 = 6 轮", title)
+        self.assertIn("每批 2 条 × 3 批 = 总轮数 6", message)
+        self.assertIn("每个满批后（下一批前）冷却 60 秒", message)
         self.assertIn("最多 3 次等待/次运行", message)
         self.assertIn("不会同时发送另外两个活动", message)
         self._pump(lambda: app.phase == "result" and not app.busy)
         self.assertEqual(len(self.backend.redeem_calls), 1)
         call = self.backend.redeem_calls[0]
         self.assertEqual(call["token"], TOKEN)
-        self.assertEqual((call["passes"], call["send_mode"], call["batch_size"]), (5, "burst", 2))
-        self.assertEqual((call["batch_cooldown"], call["pass_interval"]), (60.0, 7.0))
+        self.assertEqual((call["passes"], call["send_mode"], call["batch_size"]), (6, "burst", 2))
+        self.assertEqual((call["batch_cooldown"], call["pass_interval"]), (60.0, gui.DEFAULT_PASS_INTERVAL_SECONDS))
         self.assertEqual((call["rate_limit_cooldown"], call["max_rate_limit_retries"]), (65.0, 3))
         self.assertEqual(call["reward_mix_id"], client.DEFAULT_REWARD_MIX_ID)
         self.assertIsInstance(call["cancel_event"], threading.Event)
@@ -571,26 +573,62 @@ class GuiFlowTests(unittest.TestCase):
         self.assertEqual(app.send_mode, "burst")
         self.assertEqual((app.send_batch_size, app.send_batch_cooldown), (2, 60.0))
         diag = "\n".join(app.diag_lines)
-        self.assertIn("mode=burst, pass_interval=7s, batch_size=2, batch_cooldown=60.0", diag)
+        self.assertIn("mode=burst, pass_interval=ignored, batch_size=2, batch_count=3, batch_cooldown=60.0", diag)
         self.assertNotIn(TOKEN, diag)
         app._reset_to_start()
         self.assertEqual(app.send_mode_var.get(), dict(gui.SEND_MODE_OPTIONS)["steady"])
         self.assertEqual(app.batch_size_var.get(), str(gui.DEFAULT_BATCH_SIZE))
+        self.assertEqual(app.batch_count_var.get(), str(gui.DEFAULT_BATCH_COUNT))
         self.assertEqual(app.batch_cooldown_var.get(), f"{gui.DEFAULT_BATCH_COOLDOWN_SECONDS:g}")
         self.assertEqual(app.passes_var.get(), "1")
         self.assertEqual(app.send_mode, "steady")
         self.assertIsNone(app.send_batch_size)
+
+    def test_mode_switches_disable_irrelevant_controls_and_show_derived_total(self) -> None:
+        app = self.app
+        app._start_capture()
+        self._pump(lambda: app.phase == "preview" and not app.busy)
+        def state(widget): return str(widget.cget("state"))
+        # Default is steady: only rounds + per-round interval are editable.
+        self.assertEqual(tuple(state(w) for w in (app.passes_spin, app.interval_spin)), ("normal", "normal"))
+        self.assertEqual(tuple(state(w) for w in (app.batch_size_spin, app.batch_count_spin, app.batch_cooldown_spin)), ("disabled", "disabled", "disabled"))
+        self.assertEqual(app.total_rounds_var.get(), "")
+        # Burst: rounds/interval are disabled; batch inputs are enabled and rounds are derived.
+        app.send_mode_var.set(dict(gui.SEND_MODE_OPTIONS)["burst"])
+        self.assertEqual(tuple(state(w) for w in (app.passes_spin, app.interval_spin)), ("disabled", "disabled"))
+        self.assertEqual(tuple(state(w) for w in (app.batch_size_spin, app.batch_count_spin, app.batch_cooldown_spin)), ("normal", "normal", "normal"))
+        app.batch_size_var.set("3")
+        app.batch_count_var.set("2")
+        self.assertEqual(app.total_rounds_var.get(), "总轮数 = 每批 3 条 × 2 批 = 6 轮")
+        app.batch_size_var.set("8")
+        app.batch_count_var.set("2")
+        self.assertEqual(app.total_rounds_var.get(), "总轮数 = 每批 8 条 × 2 批 = 16 轮")
+        app.batch_size_var.set("9")
+        app.batch_count_var.set("3")
+        self.assertIn("总轮数 = 每批 9 条 × 3 批 = 27 轮（超过 20 轮上限）", app.total_rounds_var.get())
+        app.batch_size_var.set("x")
+        self.assertIn("请输入整数", app.total_rounds_var.get())
+        # Back to steady: batch inputs become disabled and derived label is cleared; values are retained.
+        app.batch_size_var.set("8"); app.batch_count_var.set("2")
+        app.send_mode_var.set(dict(gui.SEND_MODE_OPTIONS)["steady"])
+        self.assertEqual(tuple(state(w) for w in (app.passes_spin, app.interval_spin)), ("normal", "normal"))
+        self.assertEqual(tuple(state(w) for w in (app.batch_size_spin, app.batch_count_spin, app.batch_cooldown_spin)), ("disabled", "disabled", "disabled"))
+        self.assertEqual(app.total_rounds_var.get(), "")
+        self.assertEqual((app.batch_size_var.get(), app.batch_count_var.get(), app.batch_cooldown_var.get()), ("8", "2", "65"))
 
     def test_invalid_burst_controls_block_confirmation_without_network(self) -> None:
         app = self.app
         app.token = TOKEN; app.keyblock = BLOCK; app.phase = "preview"
         app._render()
         app.send_mode_var.set(dict(gui.SEND_MODE_OPTIONS)["burst"])
-        cases = [("batch_size", "0"), ("batch_size", "21"), ("batch_cooldown", "-1"),
-                 ("batch_cooldown", "301"), ("batch_cooldown", "nan"), ("batch_cooldown", "x")]
-        for variable, value in cases:
-            with self.subTest(variable=variable, value=value):
-                getattr(app, variable + "_var").set(value)
+        cases = [("2", "2", "-1"), ("2", "2", "301"), ("2", "2", "nan"), ("2", "2", "x"),
+                 ("0", "2", "65"), ("21", "2", "65"), ("2", "0", "65"), ("2", "21", "65"),
+                 ("1.5", "2", "65"), ("2", "x", "65"), ("3", "7", "65"), ("9", "3", "65")]
+        for batch_size, batch_count, cooldown in cases:
+            with self.subTest(batch_size=batch_size, batch_count=batch_count, cooldown=cooldown):
+                app.batch_size_var.set(batch_size)
+                app.batch_count_var.set(batch_count)
+                app.batch_cooldown_var.set(cooldown)
                 with mock.patch.object(gui.messagebox, "showwarning") as warn, \
                      mock.patch.object(gui.messagebox, "askyesno") as ask:
                     app._confirm_and_send()
@@ -836,22 +874,24 @@ class GuiFlowTests(unittest.TestCase):
         # Edit the existing controls, then run a second, different plan on the same token/keyblock.
         app.reward_choice_var.set(gui.REWARD_LABELS[client.REQUISITION_MIX_ID])
         app.send_mode_var.set(dict(gui.SEND_MODE_OPTIONS)["burst"])
-        app.passes_var.set("3")
-        app.batch_size_var.set("2")
+        app.passes_var.set("3")  # disabled and ignored in burst
+        app.batch_size_var.set("3")
+        app.batch_count_var.set("2")
         app.batch_cooldown_var.set("60")
         app.pass_interval_var.set("11")
         second_report = sample_report(client.REQUISITION_MIX_ID)
-        second_report.update({"passes_requested": 3, "passes_completed": 3, "activity_total": 3,
-                              "requests_sent": 3, "requests_succeeded": 3, "send_mode": "burst",
-                              "batch_size": 2, "batch_cooldown_seconds": 60.0})
+        second_report.update({"passes_requested": 6, "passes_completed": 6, "activity_total": 6,
+                              "requests_sent": 6, "requests_succeeded": 6, "send_mode": "burst",
+                              "batch_size": 3, "batch_count": 2, "batch_cooldown_seconds": 60.0,
+                              "pass_interval_seconds": None})
         self.backend.report = second_report
         with mock.patch.object(gui.messagebox, "askyesno", return_value=True) as second_ask:
             app._confirm_and_send()
         self.assertEqual(second_ask.call_args.kwargs.get("default"), "no")
         second_message = second_ask.call_args.kwargs.get("message", "")
-        self.assertIn("短间隔连发 3 轮", second_ask.call_args.kwargs.get("title", ""))
-        self.assertIn("每批最多 2 条", second_message)
-        self.assertIn("批后冷却 60 秒", second_message)
+        self.assertIn("每批 3 条 × 2 批 = 6 轮", second_ask.call_args.kwargs.get("title", ""))
+        self.assertIn("每批 3 条 × 2 批 = 总轮数 6", second_message)
+        self.assertIn("每个满批后（下一批前）冷却 60 秒", second_message)
         self._pump(lambda: app.phase == "result" and not app.busy)
         self.assertEqual(len(self.backend.capture_calls), 1)
         self.assertEqual(len(self.backend.preview_calls), 1)
@@ -860,13 +900,13 @@ class GuiFlowTests(unittest.TestCase):
         self.assertEqual(first_call["token"], second_call["token"])
         self.assertEqual(first_call["keyblock"], second_call["keyblock"])
         self.assertEqual((first_call["reward_mix_id"], first_call["send_mode"], first_call["passes"]), (client.DEFAULT_REWARD_MIX_ID, "steady", 1))
-        self.assertEqual((second_call["reward_mix_id"], second_call["send_mode"], second_call["passes"]), (client.REQUISITION_MIX_ID, "burst", 3))
-        self.assertEqual((second_call["batch_size"], second_call["batch_cooldown"], second_call["pass_interval"]), (2, 60.0, 11.0))
+        self.assertEqual((second_call["reward_mix_id"], second_call["send_mode"], second_call["passes"]), (client.REQUISITION_MIX_ID, "burst", 6))
+        self.assertEqual((second_call["batch_size"], second_call["batch_cooldown"], second_call["pass_interval"]), (3, 60.0, gui.DEFAULT_PASS_INTERVAL_SECONDS))
         self.assertEqual(app.session_runs, 2)
         self.assertIs(app.report, second_report)
         self.assertTrue(app.token_close_hint_visible)
         final_texts = widget_texts(app.body)
-        self.assertIn("第 2 次测试 · 发送完成：3/3 轮 · HTTP 尝试 3 条（含429）· 成功 3 条", final_texts)
+        self.assertIn("第 2 次测试 · 发送完成：6/6 轮 · HTTP 尝试 6 条（含429）· 成功 6 条", final_texts)
         self.assertIn("继续用当前会话测试", final_texts)
         self.assertIn("[ui] retest requested: reusing in-memory session sha8=" + gui.token_sha8(TOKEN), "\n".join(app.diag_lines))
         self.assertIn("runs_started=1; no capture/load/request performed", "\n".join(app.diag_lines))
@@ -875,6 +915,7 @@ class GuiFlowTests(unittest.TestCase):
         dumped = json.dumps(snapshot, ensure_ascii=False)
         self.assertEqual(snapshot["session_test_runs"], 2)
         self.assertEqual(snapshot["report"]["reward_mix_id"], client.REQUISITION_MIX_ID)
+        self.assertEqual(snapshot["report"]["batch_count"], 2)
         self.assertNotIn(TOKEN, dumped)
         self.assertNotIn("sig-secret", dumped)
         app._reset_to_start()

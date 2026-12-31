@@ -2,6 +2,25 @@
 
 本项目遵循语义化版本风格的 `X.Y.Z[-alpha.N]`；新功能先进入 alpha，实机验证后转 rc，稳定后转正式版。
 
+## 0.5.0-alpha.3 — 2026-12-31
+
+### Changed
+
+- **GUI按模式禁用不适用控件**：`steady`仅启用轮数与轮间冷却；`burst`仅启用每批条数、批次数、批后冷却。Tk `Spinbox.state`按模式切换；值变更trace同步只读派生标签；`_refresh_mode_controls`守卫已销毁控件。
+- **burst参数改为每批条数×批次数**：新增`DEFAULT_BATCH_COUNT=1`与`batch_count_var`。`parse_mode_send_plan(mode,passes,interval,batch_size,batch_count,batch_cooldown)`只解析当前模式字段；burst忽略/不校验轮数、轮间冷却，要求每批条数与批次数为1–20整数且乘积≤20；总轮数由乘积得到，不再编辑。`passes`在burst返回乘积、`pass_interval`返回None；steady忽略全部批量/批数字段。每个批次完整，无剩余尾批。
+- **确认/警告**：burst确认框显示`每批a条×b批=总轮数a×b`；每批≥9条新增失败边界警告（原冷却<60s警告保留）。运行日志burst写`pass_interval=ignored`、`batch_size/batch_count/batch_cooldown`；结果仍用总轮数。
+- **CLI同步**：burst只用`--batch-size`、`--batch-count`（默认8、1，总8轮）与`--batch-cooldown`；`--passes`、`--pass-interval`仅steady，显式不适用flag退出2；steady显式批量flag亦退出2。dry-run JSON新增`batch_count`，burst的`pass_interval_seconds=null`；确认kwargs传推导后的总passes、默认25秒供低层忽略、batch_size/cooldown。批量≥9或冷却<60s打印警告。
+- **报告**：`redeem_passes`新增`batch_count`（burst按总轮数/批大小上取整，产品路径总为精确乘积）；burst的`pass_interval_seconds=null`；`sanitize_report`保留batch_count。低层通用`redeem_passes(passes=...)`仍保留用于内部/测试；GUI与CLI不再把轮数作为burst基础输入。版本升至`0.5.0-alpha.3`。
+
+### Validation
+
+- 离线**192项unittest通过**（alpha.2的189+3：GUI Tk控件状态/派生算式1、CLI模式参数/乘积/冲突拒绝1、client策略校验1；另更新既有burst测试为完整批次）。覆盖：steady/burst控件disabled/normal交换、派生`3×2=6`/`8×2=16`/`9×3=27超限`/非法占位、切回steady清空派生并保留值、burst忽略非法旧steady字段；CLI `--batch-count`范围/乘积/不适用flag拒绝、默认8×1=8、4×5=20、9条边界警告；client报告batch_count及`pass_interval_seconds=null`。`compileall`、hygiene、`git diff --check`通过。
+- **边界**：仅离线Tk FakeBackend/mock对话框与CLI mock；未对新参数、GUI控件交互或警告做真实账号/冻结手工live。
+
+### Build/release status
+
+- BUILD_PENDING_ALPHA3
+
 ## 0.5.0-alpha.2 — 2026-12-31
 
 ### Added

@@ -20,7 +20,7 @@ from .capture import CaptureError, CaptureEvent, capture_home
 from .constants import API_HOST
 from .hostsfile import active_api_mappings, decode_hosts, system_hosts_path
 from .keyblock import KeyblockError, extract_legacy_keyblock, find_game_exe
-from .client import MAX_PASSES, DEFAULT_BATCH_SIZE, DEFAULT_BATCH_COOLDOWN_SECONDS
+from .client import MAX_PASSES, DEFAULT_BATCH_SIZE, DEFAULT_BATCH_COUNT, DEFAULT_BATCH_COOLDOWN_SECONDS
 
 CAPTURE_CA_SUBJECT = "HD2 BlueCoin Case Local Capture CA"
 CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
@@ -265,31 +265,42 @@ def parse_send_plan(passes_text: object, interval_text: object) -> tuple[int, fl
 
 def parse_mode_send_plan(
     mode_label: object, passes_text: object, interval_text: object,
-    batch_size_text: object, batch_cooldown_text: object,
+    batch_size_text: object, batch_count_text: object, batch_cooldown_text: object,
 ) -> dict:
-    """Validate GUI mode/batch controls without network; steady ignores burst fields."""
+    """Validate only the active mode's base parameters; derive burst total rounds."""
     from .gui import SEND_MODE_OPTIONS
 
     mapping = {label: key for key, label in SEND_MODE_OPTIONS}
     key = mapping.get(str(mode_label), str(mode_label))
     if key not in mapping.values():
         raise ValueError("请选择有效的发送模式。")
-    passes, interval = parse_send_plan(passes_text, interval_text)
     if key == "steady":
-        return {"mode": key, "passes": passes, "pass_interval": interval, "batch_size": None, "batch_cooldown": None}
+        passes, interval = parse_send_plan(passes_text, interval_text)
+        return {"mode": key, "passes": passes, "pass_interval": interval,
+                "batch_size": None, "batch_count": None, "batch_cooldown": None}
     try:
         batch_size = int(str(batch_size_text).strip())
     except (TypeError, ValueError) as exc:
-        raise ValueError(f"批量大小必须是 1 到 {MAX_PASSES} 的整数。") from exc
+        raise ValueError(f"每批条数必须是 1 到 {MAX_PASSES} 的整数。") from exc
     if not (1 <= batch_size <= MAX_PASSES):
-        raise ValueError(f"批量大小必须是 1 到 {MAX_PASSES} 的整数。")
+        raise ValueError(f"每批条数必须是 1 到 {MAX_PASSES} 的整数。")
+    try:
+        batch_count = int(str(batch_count_text).strip())
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"批次数必须是 1 到 {MAX_PASSES} 的整数。") from exc
+    if not (1 <= batch_count <= MAX_PASSES):
+        raise ValueError(f"批次数必须是 1 到 {MAX_PASSES} 的整数。")
+    total_passes = batch_size * batch_count
+    if total_passes > MAX_PASSES:
+        raise ValueError(f"每批条数 × 批次数不能超过 {MAX_PASSES} 轮（当前 {batch_size} × {batch_count} = {total_passes}）。")
     try:
         batch_cooldown = float(str(batch_cooldown_text).strip())
     except (TypeError, ValueError) as exc:
         raise ValueError("批后冷却必须是 0 到 300 秒之间的数字。") from exc
     if not math.isfinite(batch_cooldown) or not (0 <= batch_cooldown <= 300):
         raise ValueError("批后冷却必须是 0 到 300 秒之间的数字。")
-    return {"mode": key, "passes": passes, "pass_interval": interval, "batch_size": batch_size, "batch_cooldown": batch_cooldown}
+    return {"mode": key, "passes": total_passes, "pass_interval": None,
+            "batch_size": batch_size, "batch_count": batch_count, "batch_cooldown": batch_cooldown}
 
 
 def activity_failure_hint(item: dict) -> str:
@@ -386,6 +397,7 @@ def sanitize_report(report: dict | None, *, token: str | None = None) -> dict | 
         "rate_limit_cooldown_seconds": report.get("rate_limit_cooldown_seconds"),
         "max_rate_limit_retries": report.get("max_rate_limit_retries"),
         "send_mode": report.get("send_mode"), "batch_size": report.get("batch_size"),
+        "batch_count": report.get("batch_count"),
         "batch_cooldown_seconds": report.get("batch_cooldown_seconds"),
         "requests_succeeded": report.get("requests_succeeded"),
         "cancelled": bool(report.get("cancelled", False)),

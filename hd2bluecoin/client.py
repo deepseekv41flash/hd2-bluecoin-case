@@ -59,6 +59,7 @@ DEFAULT_PASS_INTERVAL_SECONDS = 25.0
 DEFAULT_RATE_LIMIT_COOLDOWN_SECONDS = 65.0
 DEFAULT_MAX_RATE_LIMIT_RETRIES = 3
 DEFAULT_BATCH_SIZE = 8
+DEFAULT_BATCH_COUNT = 1
 DEFAULT_BATCH_COOLDOWN_SECONDS = 65.0
 
 UUID_RE = re.compile(
@@ -494,6 +495,7 @@ def validate_send_policy(
     *,
     send_mode: str = "steady",
     batch_size: int | None = None,
+    batch_count: int | None = None,
     batch_cooldown: float | None = None,
     rate_limit_cooldown: float = DEFAULT_RATE_LIMIT_COOLDOWN_SECONDS,
     max_rate_limit_retries: int = DEFAULT_MAX_RATE_LIMIT_RETRIES,
@@ -504,6 +506,11 @@ def validate_send_policy(
     if send_mode == "burst":
         if not isinstance(batch_size, int) or isinstance(batch_size, bool) or not (1 <= batch_size <= MAX_PASSES):
             raise ClientError(f"batch_size must be an integer between 1 and {MAX_PASSES}")
+        if batch_count is not None:
+            if not isinstance(batch_count, int) or isinstance(batch_count, bool) or not (1 <= batch_count <= MAX_PASSES):
+                raise ClientError(f"batch_count must be an integer between 1 and {MAX_PASSES}")
+            if batch_size * batch_count > MAX_PASSES:
+                raise ClientError(f"batch_size * batch_count must not exceed {MAX_PASSES} passes per run")
         if not isinstance(batch_cooldown, (int, float)) or isinstance(batch_cooldown, bool) or not (0 <= float(batch_cooldown) <= 300):
             raise ClientError("batch_cooldown must be between 0 and 300 seconds")
     if not isinstance(rate_limit_cooldown, (int, float)) or isinstance(rate_limit_cooldown, bool) or not (0 <= float(rate_limit_cooldown) <= 300):
@@ -630,11 +637,12 @@ def redeem_passes(
         "keyblock_bytes": len(keyblock), "activity_total": len(activities) * passes,
         "requests_sent": len(results), "requests_succeeded": len(successes), "activities": results,
         "stopped_reason": stopped_reason, "passes_requested": passes, "passes_completed": completed,
-        "pass_interval_seconds": float(pass_interval), "reward_mix_id": reward_mix_id,
+        "pass_interval_seconds": float(pass_interval) if send_mode == "steady" else None, "reward_mix_id": reward_mix_id,
         "rate_limited": rate_limited, "rate_limit_exhausted": stopped_reason == "rate_limited",
         "rate_limit_cooldown_seconds": float(rate_limit_cooldown), "rate_limit_waits": rate_limit_waits,
         "max_rate_limit_retries": max_rate_limit_retries, "rate_limit_events": len(rate_limit_events),
         "send_mode": send_mode, "batch_size": int(batch_size) if send_mode == "burst" else None,
+        "batch_count": ((passes + batch_size - 1) // batch_size) if send_mode == "burst" else None,
         "batch_cooldown_seconds": float(batch_cooldown) if send_mode == "burst" else None,
         "cooldowns": cooldown_events, "cancelled": cancelled,
     }

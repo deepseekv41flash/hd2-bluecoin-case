@@ -555,21 +555,23 @@ class RepeatedRedeemTests(unittest.TestCase):
     def test_burst_mode_sends_batches_back_to_back_then_longs_cooldown(self) -> None:
         opener = SequenceOpener([
             FakeResponse(200, {"HashStatus": "SignatureValid"}, success_body([2254107389]))
-            for _ in range(5)
+            for _ in range(6)
         ])
         sleeps: list[float] = []
         report = client.redeem_passes(
             token=TOKEN, keyblock=BLOCK, ua=UA, key_id=KEY_ID, reward_mix_id=2254107389,
-            passes=5, send_mode="burst", batch_size=2, batch_cooldown=65.0,
+            passes=6, send_mode="burst", batch_size=2, batch_cooldown=65.0,
             pass_interval=25.0, delay=0.75, opener=opener, sleep=sleeps.append,
         )
         self.assertTrue(report["ok"])
         self.assertEqual(report["send_mode"], "burst")
         self.assertEqual(report["batch_size"], 2)
+        self.assertEqual(report["batch_count"], 3)
+        self.assertIsNone(report["pass_interval_seconds"])
         self.assertEqual(report["batch_cooldown_seconds"], 65.0)
-        self.assertEqual(report["requests_sent"], 5)
-        self.assertEqual(report["requests_succeeded"], 5)
-        self.assertEqual(report["passes_completed"], 5)
+        self.assertEqual(report["requests_sent"], 6)
+        self.assertEqual(report["requests_succeeded"], 6)
+        self.assertEqual(report["passes_completed"], 6)
         # No intra-batch pause, no pass-interval, and no cooldown after the final pass.
         self.assertEqual(sleeps, [65.0, 65.0])
         self.assertEqual([e["kind"] for e in report["cooldowns"]], ["batch", "batch"])
@@ -578,27 +580,28 @@ class RepeatedRedeemTests(unittest.TestCase):
         self.assertTrue(all(e["waited"] for e in report["cooldowns"]))
         self.assertFalse(report["rate_limited"])
         self.assertEqual(report["rate_limit_events"], 0)
-        self.assertEqual([json.loads(req.data)["activityId32"] for req, _t in opener.calls], [2140130854] * 5)
+        self.assertEqual([json.loads(req.data)["activityId32"] for req, _t in opener.calls], [2140130854] * 6)
         mission_ids = [json.loads(req.data)["missionId"] for req, _t in opener.calls]
-        self.assertEqual(len(set(mission_ids)), 5)
+        self.assertEqual(len(set(mission_ids)), 6)
         self.assertNotIn(TOKEN, json.dumps(report))
 
-    def test_burst_fewer_passes_than_batch_size_has_no_cooldown(self) -> None:
+    def test_burst_single_full_batch_has_no_cooldown(self) -> None:
         opener = SequenceOpener([
             FakeResponse(200, {"HashStatus": "SignatureValid"}, success_body([2254107389]))
-            for _ in range(3)
+            for _ in range(8)
         ])
         sleeps: list[float] = []
         report = client.redeem_passes(
             token=TOKEN, keyblock=BLOCK, ua=UA, key_id=KEY_ID, reward_mix_id=2254107389,
-            passes=3, send_mode="burst", batch_size=8, batch_cooldown=65.0,
+            passes=8, send_mode="burst", batch_size=8, batch_cooldown=65.0,
             opener=opener, sleep=sleeps.append,
         )
         self.assertTrue(report["ok"])
-        self.assertEqual(report["requests_sent"], 3)
+        self.assertEqual(report["requests_sent"], 8)
+        self.assertEqual(report["batch_count"], 1)
         self.assertEqual(sleeps, [])
         self.assertEqual(report["cooldowns"], [])
-        self.assertEqual([item["attempt"] for item in report["activities"]], [1, 1, 1])
+        self.assertEqual([item["attempt"] for item in report["activities"]], [1] * 8)
 
     def test_burst_progress_events_cover_429_recovery_and_batch_cooldown(self) -> None:
         outcomes = [
@@ -615,6 +618,7 @@ class RepeatedRedeemTests(unittest.TestCase):
             max_rate_limit_retries=1, opener=opener, sleep=sleeps.append, progress=events.append,
         )
         self.assertTrue(report["ok"])
+        self.assertEqual(report["batch_count"], 2)
         self.assertEqual(sleeps, [65.0, 65.0])
         self.assertEqual(report["rate_limit_events"], 1)
         self.assertEqual(report["rate_limit_waits"], 1)
@@ -667,12 +671,12 @@ class RepeatedRedeemTests(unittest.TestCase):
     def test_cancel_during_batch_cooldown_sends_no_next_pass(self) -> None:
         opener = SequenceOpener([
             FakeResponse(200, {"HashStatus": "SignatureValid"}, success_body([2254107389]))
-            for _ in range(3)
+            for _ in range(4)
         ])
         event = CancellingEvent()
         report = client.redeem_passes(
             token=TOKEN, keyblock=BLOCK, ua=UA, key_id=KEY_ID, reward_mix_id=2254107389,
-            passes=3, send_mode="burst", batch_size=2, batch_cooldown=65.0,
+            passes=4, send_mode="burst", batch_size=2, batch_cooldown=65.0,
             opener=opener, cancel_event=event,
         )
         self.assertFalse(report["ok"])
@@ -712,7 +716,7 @@ class RepeatedRedeemTests(unittest.TestCase):
                 sleeps: list[float] = []
                 report = client.redeem_passes(
                     token=TOKEN, keyblock=BLOCK, ua=UA, key_id=KEY_ID, reward_mix_id=2254107389,
-                    passes=3, send_mode="burst", batch_size=2, batch_cooldown=65.0,
+                    passes=4, send_mode="burst", batch_size=2, batch_cooldown=65.0,
                     rate_limit_cooldown=65.0, max_rate_limit_retries=3, opener=opener, sleep=sleeps.append,
                 )
                 self.assertFalse(report["ok"])
@@ -735,6 +739,7 @@ class RepeatedRedeemTests(unittest.TestCase):
         self.assertTrue(report["ok"])
         self.assertEqual(report["send_mode"], "steady")
         self.assertIsNone(report["batch_size"])
+        self.assertIsNone(report["batch_count"])
         self.assertIsNone(report["batch_cooldown_seconds"])
         self.assertEqual(report["activity_total"], 1)
 
@@ -764,6 +769,18 @@ class RepeatedRedeemTests(unittest.TestCase):
                 with self.assertRaises(client.ClientError):
                     client.redeem_passes(**kwargs)  # type: ignore[arg-type]
                 self.assertEqual(opener.calls, [])
+
+    def test_send_policy_batch_count_and_product_are_bounded(self) -> None:
+        for batch_size, batch_count in ((4, 5), (8, 1), (1, 20)):
+            client.validate_send_policy(
+                send_mode="burst", batch_size=batch_size, batch_count=batch_count, batch_cooldown=65.0,
+            )
+        for batch_size, batch_count in ((3, 7), (9, 3), (20, 2), (8, 0), (8, 21), (8, True), (8, 1.5)):
+            with self.subTest(batch_size=batch_size, batch_count=batch_count):
+                with self.assertRaises(client.ClientError):
+                    client.validate_send_policy(
+                        send_mode="burst", batch_size=batch_size, batch_count=batch_count, batch_cooldown=65.0,
+                    )
 
     def test_redeem_passes_invalid_options_never_call_opener(self) -> None:
         cases = [dict(passes=0), dict(passes=21), dict(passes=True), dict(passes=1.5),

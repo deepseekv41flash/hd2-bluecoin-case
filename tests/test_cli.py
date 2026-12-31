@@ -367,37 +367,38 @@ class CliTests(unittest.TestCase):
     def test_burst_plan_and_confirmed_kwargs_show_progress(self) -> None:
         with mock.patch.object(cli, "redeem_passes", side_effect=AssertionError("network attempted")):
             rc, out, err = self.run_cli([
-                *self.base, "--passes", "5", "--send-mode", "burst", "--batch-size", "2",
-                "--batch-cooldown", "60", "--pass-interval", "7", "--rate-limit-cooldown", "70",
+                *self.base, "--send-mode", "burst", "--batch-size", "2", "--batch-count", "3",
+                "--batch-cooldown", "60", "--rate-limit-cooldown", "70",
                 "--max-rate-limit-retries", "4", "--json",
             ])
         self.assertEqual(rc, 0, err)
         plan = json.loads(out)
         self.assertEqual(plan["send_mode"], "burst")
         self.assertEqual(plan["batch_size"], 2)
+        self.assertEqual(plan["batch_count"], 3)
         self.assertEqual(plan["batch_cooldown_seconds"], 60.0)
-        self.assertEqual(plan["pass_interval_seconds"], 7.0)
+        self.assertIsNone(plan["pass_interval_seconds"])
         self.assertEqual(plan["rate_limit_cooldown_seconds"], 70.0)
         self.assertEqual(plan["max_rate_limit_retries"], 4)
-        self.assertEqual(plan["max_requests"], 5)
-        self.assertEqual(plan["max_http_attempts_without_429"], 9)
+        self.assertEqual(plan["max_requests"], 6)
+        self.assertEqual(plan["max_http_attempts_without_429"], 10)
         self.assertEqual(plan["activities"], [2140130854])
         self.assertNotIn(TOKEN, out)
         # Human dry-run explains cadence and retry bounds without sending.
         with mock.patch.object(cli, "redeem_passes", side_effect=AssertionError("network attempted")):
             rc, out, err = self.run_cli([
-                *self.base, "--passes", "5", "--send-mode", "burst", "--batch-size", "2",
+                *self.base, "--send-mode", "burst", "--batch-size", "2", "--batch-count", "3",
                 "--batch-cooldown", "60", "--rate-limit-cooldown", "70", "--max-rate-limit-retries", "0",
             ])
         self.assertEqual(rc, 0, err)
-        self.assertIn("send mode  : burst; batch_size=2, batch_cooldown=60s (no intra-batch pause)", out)
+        self.assertIn("send mode  : burst; batch_size=2, batch_count=3, batch_cooldown=60s (total rounds = batch_size × batch_count = 6; no intra-batch pause)", out)
         self.assertIn("429 policy : immediate stop (max 0 waits/run)", out)
-        self.assertIn("targets 5 rewarded requests across 5 pass(es)", out)
+        self.assertIn("targets 6 rewarded requests across 6 pass(es)", out)
 
         report = sample_report(ok=True)
-        report.update({"passes_requested": 5, "passes_completed": 5, "activity_total": 5,
-                       "requests_sent": 5, "requests_succeeded": 5, "send_mode": "burst",
-                       "batch_size": 2, "batch_cooldown_seconds": 60.0, "pass_interval_seconds": 7.0,
+        report.update({"passes_requested": 6, "passes_completed": 6, "activity_total": 6,
+                       "requests_sent": 6, "requests_succeeded": 6, "send_mode": "burst",
+                       "batch_size": 2, "batch_count": 3, "batch_cooldown_seconds": 60.0, "pass_interval_seconds": None,
                        "rate_limit_cooldown_seconds": 70.0, "max_rate_limit_retries": 4})
         events: list[dict] = []
         def fake_redeem_passes(**kwargs):
@@ -409,33 +410,80 @@ class CliTests(unittest.TestCase):
             return report
         with mock.patch.object(cli, "redeem_passes", side_effect=fake_redeem_passes):
             rc, out, err = self.run_cli([
-                *self.base, "--passes", "5", "--send-mode", "burst", "--batch-size", "2",
-                "--batch-cooldown", "60", "--pass-interval", "7", "--rate-limit-cooldown", "70",
+                *self.base, "--send-mode", "burst", "--batch-size", "2", "--batch-count", "3",
+                "--batch-cooldown", "60", "--rate-limit-cooldown", "70",
                 "--max-rate-limit-retries", "4", "--confirm-send",
             ])
         self.assertEqual(rc, 0, err)
         self.assertEqual(len(events), 1)
         kwargs = events[0]
         self.assertEqual((kwargs["send_mode"], kwargs["batch_size"], kwargs["batch_cooldown"]), ("burst", 2, 60.0))
-        self.assertEqual((kwargs["pass_interval"], kwargs["rate_limit_cooldown"], kwargs["max_rate_limit_retries"]), (7.0, 70.0, 4))
-        self.assertEqual((kwargs["passes"], kwargs["reward_mix_id"]), (5, client.DEFAULT_REWARD_MIX_ID))
+        self.assertEqual((kwargs["pass_interval"], kwargs["rate_limit_cooldown"], kwargs["max_rate_limit_retries"]), (client.DEFAULT_PASS_INTERVAL_SECONDS, 70.0, 4))
+        self.assertEqual((kwargs["passes"], kwargs["reward_mix_id"]), (6, client.DEFAULT_REWARD_MIX_ID))
         self.assertIn("[429] pass 2: waiting 70s before bounded retry", out)
         self.assertIn("[burst] completed 2 pass(es): waiting 60s before pass 3", out)
         self.assertIn("[burst] resuming at pass 3", out)
-        self.assertIn("send mode  : burst; batch_size=2, batch_cooldown=60s", out)
+        self.assertIn("send mode  : burst; batch_size=2, batch_count=3, batch_cooldown=60s", out)
         self.assertIn("Requested work finished and was rewarded.", out)
         self.assertNotIn(TOKEN, out)
 
+    def test_cli_mode_specific_parameters_and_product_limit(self) -> None:
+        # Default burst: 8 per batch x 1 batch = 8 total; no pass/interval base input.
+        with mock.patch.object(cli, "redeem_passes", side_effect=AssertionError("network attempted")):
+            rc, out, err = self.run_cli([*self.base, "--send-mode", "burst", "--json"])
+        self.assertEqual(rc, 0, err)
+        plan = json.loads(out)
+        self.assertEqual((plan["batch_size"], plan["batch_count"], plan["passes_requested"]), (8, 1, 8))
+        self.assertIsNone(plan["pass_interval_seconds"])
+        self.assertEqual((plan["max_requests"], plan["max_http_attempts_without_429"]), (8, 11))
+        # Maximum exact product 4 x 5 = 20 is accepted; larger products and counts fail before any send.
+        with mock.patch.object(cli, "redeem_passes", side_effect=AssertionError("network attempted")):
+            rc, out, err = self.run_cli([*self.base, "--send-mode", "burst", "--batch-size", "4", "--batch-count", "5", "--json"])
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(json.loads(out)["passes_requested"], 20)
+        bad = [
+            (["--send-mode", "burst", "--batch-count", "0"], "batch_count must be"),
+            (["--send-mode", "burst", "--batch-count", "21"], "batch_count must be"),
+            (["--send-mode", "burst", "--batch-size", "3", "--batch-count", "7"], "must not exceed 20"),
+            (["--send-mode", "burst", "--batch-size", "20", "--batch-count", "2"], "must not exceed 20"),
+            (["--send-mode", "burst", "--passes", "5"], "--passes is steady-only"),
+            (["--send-mode", "burst", "--pass-interval", "7"], "--pass-interval is steady-only"),
+            (["--send-mode", "steady", "--batch-size", "2"], "--batch-size is burst-only"),
+            (["--send-mode", "steady", "--batch-count", "2"], "--batch-count is burst-only"),
+            (["--send-mode", "steady", "--batch-cooldown", "60"], "--batch-cooldown is burst-only"),
+        ]
+        for extra, needle in bad:
+            with self.subTest(extra=extra):
+                with mock.patch.object(cli, "redeem_passes", side_effect=AssertionError("must not send")):
+                    rc, out, err = self.run_cli([*self.base, *extra, "--json"])
+                self.assertEqual(rc, 2)
+                self.assertIn(needle, err)
+                self.assertEqual(out, "")
+                self.assertNotIn(TOKEN, err)
+        # Burst with batch size 9 is allowed but warns about the observed failure boundary.
+        report = sample_report(ok=True)
+        report.update({"send_mode": "burst", "batch_size": 9, "batch_count": 1, "batch_cooldown_seconds": 65.0,
+                       "passes_requested": 9, "passes_completed": 9, "activity_total": 9})
+        with mock.patch.object(cli, "redeem_passes", return_value=report):
+            rc, out, err = self.run_cli([*self.base, "--send-mode", "burst", "--batch-size", "9", "--confirm-send"])
+        self.assertEqual(rc, 0, err)
+        self.assertIn("batch size 9 reaches the observed 9-success failure boundary", out)
+        self.assertIn("9 passes per batch x 1 batches = 9 total passes", out)
+        self.assertIn("batch_size=9, batch_count=1, batch_cooldown=65s", out)
+
     def test_burst_zero_retry_cli_displays_immediate_policy(self) -> None:
         report = sample_report(ok=True)
-        report.update({"send_mode": "burst", "batch_size": 2, "batch_cooldown_seconds": 65.0,
+        report.update({"send_mode": "burst", "batch_size": 8, "batch_count": 1, "batch_cooldown_seconds": 65.0,
                        "max_rate_limit_retries": 0, "requests_succeeded": 1})
         with mock.patch.object(cli, "redeem_passes", return_value=report) as fake:
             rc, out, err = self.run_cli([*self.base, "--send-mode", "burst", "--max-rate-limit-retries", "0", "--confirm-send"])
         self.assertEqual(rc, 0, err)
         self.assertIn("HTTP 429 stops immediately (max 0 waits/run)", out)
-        self.assertIn("send mode  : burst; batch_size=2, batch_cooldown=65s", out)
+        self.assertIn("send mode  : burst; batch_size=8, batch_count=1, batch_cooldown=65s", out)
         self.assertEqual(fake.call_args.kwargs["max_rate_limit_retries"], 0)
+        self.assertEqual(fake.call_args.kwargs["passes"], 8)
+        self.assertEqual(fake.call_args.kwargs["batch_size"], 8)
+        self.assertEqual(fake.call_args.kwargs["pass_interval"], client.DEFAULT_PASS_INTERVAL_SECONDS)
 
     def test_saved_token_is_loaded_probed_before_reward_send_and_never_printed(self) -> None:
         report = sample_report(ok=True)
