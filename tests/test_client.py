@@ -875,6 +875,7 @@ class RewardMixSelectionTests(unittest.TestCase):
             3608481516: 1967761220,
         })
         self.assertEqual(client.KNOWN_REWARD_MIX_IDS, (2254107389, 1276729503, 2398121714, 3608481516))
+        self.assertEqual(client.SELECTABLE_REWARD_MIX_IDS, (2254107389, 1276729503, 3608481516))
         self.assertEqual(client.DEFAULT_REWARD_MIX_ID, 2254107389)
         for mix_id, activity_id in client.REWARD_MIX_TO_ACTIVITY.items():
             self.assertEqual(client.activity_for_reward_mix(mix_id), activity_id)

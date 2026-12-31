@@ -29,7 +29,7 @@ from .client import (
     DEFAULT_DELAY_SECONDS, DEFAULT_PASS_INTERVAL_SECONDS, DEFAULT_REWARD_MIX_ID,
     DEFAULT_RATE_LIMIT_COOLDOWN_SECONDS, DEFAULT_MAX_RATE_LIMIT_RETRIES,
     DEFAULT_BATCH_SIZE, DEFAULT_BATCH_COUNT, DEFAULT_BATCH_COOLDOWN_SECONDS,
-    LEGACY_KEY_ID, LEGACY_UA, MAX_PASSES, MAX_BATCH_SIZE, MEDALS_AVAILABLE_MIX_ID, MEDALS_TOTAL_MIX_ID,
+    LEGACY_KEY_ID, LEGACY_UA, MAX_PASSES, MAX_BATCH_SIZE, MEDALS_AVAILABLE_MIX_ID,
     REQUISITION_MIX_ID, SUPER_CREDITS_MIX_ID, activity_for_reward_mix, redeem_passes,
     probe_token, validate_run_inputs,
 )
@@ -56,9 +56,8 @@ STEPS = ("1  获取会话", "2  预演设置", "3  发送 / 结果")
 STEP_SEPARATORS = ("  →  ", "  ⇄  ")
 REWARD_OPTIONS = (
     (SUPER_CREDITS_MIX_ID, "超级货币 Super Credits · mixId 2254107389 · 活动 2140130854"),
-    (MEDALS_AVAILABLE_MIX_ID, "奖章余额 Medals · mixId 1276729503 · 活动 170839374"),
+    (MEDALS_AVAILABLE_MIX_ID, "奖章 Medals · mixId 1276729503 · 活动 170839374"),
     (REQUISITION_MIX_ID, "申购点 Requisition · mixId 3608481516 · 活动 1967761220"),
-    (MEDALS_TOTAL_MIX_ID, "奖章累计总数 · mixId 2398121714 · 同一活动 170839374（别名）"),
 )
 REWARD_LABELS: dict[int, str] = dict(REWARD_OPTIONS)
 DEFAULT_REWARD_LABEL = REWARD_LABELS[DEFAULT_REWARD_MIX_ID]
@@ -544,6 +543,7 @@ class BlueCoinApp:
     # --------------------------------------------------------------- body views
     def _build_start(self) -> None:
         st = self.system_status
+        meta = token_store.vault_metadata()
         row = self._button_row()
         if st.needs_cleanup:
             self._primary(row, "清理残留", self._start_cleanup)
@@ -552,8 +552,12 @@ class BlueCoinApp:
             self._primary(row, "重新检查状态", self._recheck_and_render)
         else:
             self._primary(row, "开始抓取会话", self._start_capture, state=("disabled" if self.busy else "normal"))
-            if token_store.vault_metadata().get("exists"):
-                self._secondary(row, "复用已保存 token（先探活）", self._reuse_saved_token, left=10, state=("disabled" if self.busy else "normal"))
+            if meta.get("exists"):
+                self._body_refs["reuse_saved_token_btn"] = self._secondary(row, "复用已保存 token（先探活）", self._reuse_saved_token, left=10, state=("disabled" if self.busy else "normal"))
+        # Deleting the local vault is independent of capture readiness: offer it even when
+        # the start page is asking for cleanup/recheck, while reuse still requires capture prerequisites.
+        if meta.get("exists"):
+            self._body_refs["delete_saved_token_btn"] = self._secondary(row, "删除已保存 token", self._delete_saved_token, left=10, state=("disabled" if self.busy else "normal"))
         self._add("流程：获取会话一次 → 测试工作台（预演设置 ⇄ 确认发送 / 结果）。同一有效 token 可反复调整奖励、轮数、模式并再次测试，无需每次重新抓取；结束会话、重新登录或 token 失效后才需重新获取。", size=12, bold=True, pady=(2, 10), wraplength=880)
         card, inner = self._card()
         card.pack(fill="x", pady=(0, 8))
@@ -569,7 +573,6 @@ class BlueCoinApp:
         )
         self._add("• 默认会话 token 只保存在进程内存，不写入磁盘；只有勾选“加密保存 token”才会写入当前 Windows 用户的 DPAPI 加密保险库，并可稍后探活复用。本步骤不会发送任何奖励请求。", size=10, bg=COLORS["card"], parent=inner, pady=(0, 0))
         tk.Checkbutton(self.body, text="抓取成功后加密保存 token 到本地（Windows DPAPI，当前用户；可在下次启动后探活复用）", variable=self.save_token_var, bg=COLORS["bg"], fg=COLORS["text"], activebackground=COLORS["bg"], anchor="w", justify="left", wraplength=860).pack(fill="x", pady=(0, 8))
-        meta = token_store.vault_metadata()
         if meta.get("exists"):
             self._add("已保存 token：" + (f"sha8={meta.get('token_sha8')}，保存于 {meta.get('saved_utc')}。复用前会先发只读 GET 探活；失效需重新抓取，网络错误不会当成失效。" if meta.get('readable') else "文件存在但无法读取或格式不支持。"), size=9, fg=COLORS["muted"], pady=(0, 4))
         self._add(
@@ -740,8 +743,8 @@ class BlueCoinApp:
         )
         self.reward_combo.pack(fill="x", pady=(0, 3))
         self._add(
-            "奖章的两个 mixId 来自同一活动：选“奖章余额”或“奖章累计总数”都只发送一次活动 170839374，"
-            "服务器会同时返回可用奖章与累计总数两项。",
+            "奖章发奖由活动 170839374 一次完成：响应会同时列出 mixId 1276729503（可用余额）"
+            "与 2398121714（累计总数）两项记账，但只发一次奖励；2398121714 不是第二种可选项。",
             size=9, fg=COLORS["muted"], bg=COLORS["card"], parent=plan_inner, pady=(0, 6), wraplength=820,
         )
         self._add("同一会话连续发送（可选）", size=10, bold=True, fg=COLORS["accent"], bg=COLORS["card"], parent=plan_inner, pady=(0, 3))
@@ -1077,6 +1080,49 @@ class BlueCoinApp:
             self._add_diag(f"[vault] reuse failed: {type(exc).__name__}")
             self.phase = "start"; self._render()
 
+    def _delete_saved_token(self) -> None:
+        """Delete only the explicitly saved local vault after a default-No confirmation."""
+        if self.busy:
+            return
+        meta = token_store.vault_metadata()
+        if not meta.get("exists"):
+            self.info_message = "没有可删除的已保存 token 保险库；本机没有保存的 token 副本。"
+            self._render()
+            return
+        if meta.get("readable") and meta.get("token_sha8"):
+            descriptor = f"sha8={meta.get('token_sha8')}"
+        else:
+            descriptor = "文件当前无法读取或格式不受支持"
+        message = (
+            f"将永久删除本机 Windows DPAPI 保险库中保存的 token（{descriptor}）。\n\n"
+            "删除后 GUI 不能再复用这个 token；需要重新登录并抓取会话后，再显式保存新的副本。\n"
+            "这里只删除本机保存的副本，不会撤销服务器会话，也不会清除或影响当前内存中的会话与游戏登录状态。\n\n"
+            "确定删除已保存的 token 吗？"
+        )
+        if not messagebox.askyesno(title="删除已保存的 token？", message=message, icon="warning", default="no", parent=self.root):
+            self._add_diag("[ui] saved-token delete cancelled")
+            return
+        self._add_diag("[ui] saved-token delete requested")
+        try:
+            removed = token_store.delete_token()
+        except token_store.TokenStoreError as exc:
+            self._add_diag(f"[vault] delete failed: {type(exc).__name__}")
+            messagebox.showerror(
+                "删除失败",
+                "无法删除已保存的 token。请检查保险库文件权限后重试；也可在终端运行 python -m hd2bluecoin token delete（便携包使用 hd2-bluecoin.exe token delete）。",
+                parent=self.root,
+            )
+            return
+        # A deletion is an explicit opt-out of automatic re-saving on the next capture.
+        self.save_token_var.set(False)
+        self.vault_saved_for_session = False
+        self.info_message = (
+            "已删除保存的 token 保险库；本机不再保留该副本。需要时请重新勾选保存并重新抓取。" if removed else
+            "保险库文件已不存在（可能已被其他程序删除）；本机没有保存的 token 副本。"
+        )
+        self._add_diag(f"[vault] saved token delete result removed={bool(removed)}")
+        self._render()
+
     def _reuse_saved_token(self) -> None:
         if self.busy: return
         self._clear_secrets(); self.error_view = None; self.info_message = None
@@ -1347,7 +1393,7 @@ class BlueCoinApp:
         except ValueError as exc:
             messagebox.showwarning("发送设置无效", str(exc), parent=self.root); return
         passes=plan["passes"]; mode=plan["mode"]; label=REWARD_LABELS[mix_id]
-        medal_note=("（注意：奖章的两个 mixId 来自同一个活动；选其中任意一项都只发送一次活动 170839374，响应仍会同时包含可用奖章与累计总数两项。）\n\n" if mix_id in (MEDALS_AVAILABLE_MIX_ID, MEDALS_TOTAL_MIX_ID) else "")
+        medal_note=("（说明：奖章只发送活动 170839374 一次；响应会同时列出 1276729503 可用余额与 2398121714 累计总数，它们是一次发奖的两项记账，不是两次奖励。）\n\n" if mix_id == MEDALS_AVAILABLE_MIX_ID else "")
         if mode == "burst":
             pace = (f"短间隔连发后长等待：每批 {plan['batch_size']} 条 × {plan['batch_count']} 批 = 总轮数 {passes}，"
                     f"批内连续发送，每个满批后（下一批前）冷却 {plan['batch_cooldown']:g} 秒")

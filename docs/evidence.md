@@ -651,3 +651,31 @@
 - **归档文档时点说明**：三包来自构建准备提交`421c52c`；最终哈希/构建/发布记录在构建后回填仓库。包内README的SHA-256区块、CHANGELOG构建段仍为预发布文案；最终校验值以Release资产`SHA256SUMS.txt`、本仓发布说明与本节为准。
 - **发布/API核对**：已发布GitHub pre-release `v0.5.0-alpha.5`（release id`504982960`，draft=false/prerelease=true，publishedAt`2026-12-31T06:14:08Z`，target/tag ref`c74b9130af8941507e0411324ae93f4dcb757314`，https://github.com/deepseekv41flash/hd2-bluecoin-case/releases/tag/v0.5.0-alpha.5 ）；`git ls-remote --tags origin refs/tags/v0.5.0-alpha.5`指向同一提交。四资产均state=uploaded，服务端digest/size与本地、README、发布说明及清单一致：portable id`976318777`、17,620,049 bytes、digest`sha256:9ba0494957f335d44eb723bc5c2a8fad4de2eb101690965062deb2cfe6c88f38`；CLI-only id`976322550`、15,270,075 bytes、digest`sha256:c47a9784374fe7def60807caa15ff466be20cc776cf48ba430019af7a031f358`；GUI-only id`976328739`、15,469,104 bytes、digest`sha256:14d916574015c54fe09a1318b9ff936be15c1332a3e1b27f072e664864471a52`；manifest id`976318432`、359 bytes、digest`sha256:8932284521d6e2045783f58467ac9f9054276a8535109ee6111826f05c928923`。资产经持久空草稿+上传API完成，未重建已验证归档；草稿先经API逐项核对digest/大小，随后PATCH draft=false/prerelease=true。
 - **CI**：源提交`421c52c` run`52913327721`success；构建记录/发布说明提交`c74b913` run`52913580468`success，同一提交tag push run`52914241955`success。归档来自`421c52c`而非后续文档提交，资产不改。
+
+## 18. 0.5.0-alpha.6：奖励选项收敛与GUI删除已保存token（2026-12-31，离线Tk与临时DPAPI保险库）
+
+### 18.1 用户反馈与设计判断
+
+- 用户截图指出奖励下拉框同时有“奖章余额 Medals · mixId 1276729503”与“奖章累计总数 · mixId 2398121714 · 同一活动170839374（别名）”，询问是否误导；并指出GUI没有直接删除已保存token的选项。
+- 两者确为同一发奖活动返回的两项记账，不是两种奖励；旧GUI把它们并列成可选项会暗示可分别领取，CLI help也列出4个choices。另，原GUI只在开始页提供“复用已保存 token（先探活）”，删除只能走CLI `token delete`或手动删文件。
+
+### 18.2 实现
+
+- **规范奖励集合**：`client.SELECTABLE_REWARD_MIX_IDS`新增为3项（2254107389、1276729503、3608481516）；`REWARD_MIX_TO_ACTIVITY`/`KNOWN_REWARD_MIX_IDS`仍4项供底层兼容与响应解读。`activity_for_reward_mix`仍接受4个已知映射，错误Allowed仅列3规范ID。
+- **GUI**：`REWARD_OPTIONS`/`REWARD_LABELS`移除239选项，奖章标签改“奖章 Medals · mixId 1276729503 · 活动 170839374”；下拉框下说明明确活动170839374一次完成，响应同时列127可用余额与239累计计数，只发一次奖励，239不是第二选项。确认框`medal_note`只对规范奖章ID显示“一次发奖的两项记账，不是两次奖励”。
+- **CLI**：`--mix-id`/`--reward-mix-id` choices改用`SELECTABLE_REWARD_MIX_IDS`，help列三项并注明奖章响应另含累计计数。2398121714与未知值均argparse invalid choice退出2、不读token/不联网；既有报告解析仍完整展示两项响应奖励。
+- **删除入口**：开始页对`vault_metadata().exists`的保险库（含损坏/不可读）显示`_body_refs["delete_saved_token_btn"]`“删除已保存 token”；needs_cleanup等不可复用状态仍可删除但隐藏复用，busy时禁用。`_delete_saved_token`先弹`askyesno(icon=warning, default=no, title=删除已保存的 token？)`，消息含sha8（可读时）或不可读说明，明确永久删除本机DPAPI副本、不撤销服务器会话、不影响当前内存会话/游戏登录。
+- **执行与失败**：确认后调用无参`token_store.delete_token()`；成功时`save_token_var=False`、`vault_saved_for_session=False`、info_message显示已删除/已不存在并`_render`，按钮与已保存信息消失；已不存在时无害no-op不弹框；内存token/keyblock等保持不变。`TokenStoreError`只记类型名、弹“删除失败”并提示权限重试或CLI `token delete`，保留保险库/勾选/内存状态，不回显异常原文或token。诊断记录取消/请求/结果或失败类型。
+- **未改**：其他页面、发送/签名协议、200轮上限、同会话复测、429、DPAPI格式与已有“结束并清除会话不删保险库”不变量；版本升alpha.6。
+
+### 18.3 离线验证与边界
+
+- `python -X utf8 -W error -m py_compile hd2bluecoin/*.py tests/*.py`通过；`python -X utf8 -m unittest discover -s tests -q`：**195 tests in 13.847s, OK**（193+2项GUI删除测试）；hygiene与`git diff --check`通过。
+- 奖励测试：GUI `REWARD_OPTIONS`与`REWARD_LABELS`恰3项且不含239，旧别名标签被`reward_mix_from_label`拒绝；选择奖章计划`reward_mix_id=1276729503`、单活动170839374，确认与提示包含成对响应说明；CLI 3 choices，239与12345均退出2；client仍保留4个已知映射并新增3个selectable。
+- 删除测试：按钮仅保险库存在时显示；不可读/损坏仍可删；busy禁用；needs_cleanup仍显示删除、隐藏复用；取消不调用delete且不改状态；确认后一次删除、取消自动勾选/vault_saved_for_session、保留内存token/keyblock、info/status更新、按钮消失；再点无对话框；异常保留保险库/勾选并弹错误，诊断无`secret`原文或token。原`test_end_session_requests_confirmation_and_never_deletes_saved_vault`继续通过。
+- 真实Tk/DPAPI探针：在私有临时目录设置`HD2_BLUECOIN_VAULT_FILE`，用合成UUID真实`save_token`创建DPAPI保险库；源码GUI开始页检测到“复用…/删除已保存 token”两按钮。调用`_delete_saved_token`，确认框title“删除已保存的token？”default=no；确认后`vault_metadata.exists=False`、save_token_var=False、两按钮消失、info为已删除。随后用合成内存会话显示预演：下拉值仅3项（超级货币/奖章/申购点），发送按钮仍mapped。960x830实际源码Tk窗口截图核对开始页删除按钮与预演三项奖励文案；截图仅在仓外私有临时目录。
+- **边界**：未做真实抓包、真实账号或冻结GUI手工live；DPAPI实际删除只作用于合成UUID/临时路径，不触碰用户真实保险库。GUI删除只删除本机保存副本，不调用服务端注销接口；服务器会话吊销仍需重新登录/令牌轮换。
+
+### 18.4 冻结构建与发布
+
+- **待 clean-tree 构建与 GitHub 发布后回填**。

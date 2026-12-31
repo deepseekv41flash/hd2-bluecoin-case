@@ -18,7 +18,7 @@ from .client import (
     DEFAULT_RATE_LIMIT_COOLDOWN_SECONDS,
     DEFAULT_REWARD_MIX_ID,
     HOST,
-    KNOWN_REWARD_MIX_IDS,
+    SELECTABLE_REWARD_MIX_IDS,
     LEGACY_KEY_ID,
     LEGACY_UA,
     MAX_PASSES,
@@ -75,11 +75,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--delay", type=float, default=DEFAULT_DELAY_SECONDS, help="pause within a multi-request pass (single selected reward sends no intra-pass delay; accepted for compatibility)")
     p.add_argument("--passes", type=int, default=None, help=f"steady-only rounds with the same token (1..{MAX_PASSES}, default 1); one POST per pass; omitted in burst")
     p.add_argument(
-        "--mix-id", "--reward-mix-id", dest="mix_id", type=int, choices=KNOWN_REWARD_MIX_IDS,
+        "--mix-id", "--reward-mix-id", dest="mix_id", type=int, choices=SELECTABLE_REWARD_MIX_IDS,
         default=DEFAULT_REWARD_MIX_ID, metavar="MIX_ID",
         help=(
-            "reward mixId to request once per pass: 2254107389 Super Credits (default), "
-            "1276729503 spendable Medals, 2398121714 cumulative total Medals (same activity alias), "
+            "reward choice for each pass: 2254107389 Super Credits (default), "
+            "1276729503 Medals (the same response also reports 2398121714 as the cumulative-total counter), "
             "3608481516 Requisition"
         ),
     )

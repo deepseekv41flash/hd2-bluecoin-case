@@ -2,6 +2,29 @@
 
 本项目遵循语义化版本风格的 `X.Y.Z[-alpha.N]`；新功能先进入 alpha，实机验证后转 rc，稳定后转正式版。
 
+## 0.5.0-alpha.6 — 2026-12-31
+
+### Changed
+
+- **奖励选项收敛为三个实际奖励**：新增`client.SELECTABLE_REWARD_MIX_IDS=(2254107389,1276729503,3608481516)`（超级货币、奖章、申购点）。`REWARD_MIX_TO_ACTIVITY`与`KNOWN_REWARD_MIX_IDS`保留4个已观测ID供底层兼容/解读响应，但2398121714不再作为产品可选项。`activity_for_reward_mix`仍认识4个已知映射，其错误提示列3个规范ID。GUI `REWARD_OPTIONS`/`REWARD_LABELS`去掉2398121714选项，“奖章余额”改为“奖章 Medals · mixId 1276729503 · 活动 170839374”；说明文案改为“一次发奖的两项记账，不是两次奖励”，确认框不再说“选其中任意一项”。CLI `--mix-id`/`--reward-mix-id`的choices改用`SELECTABLE_REWARD_MIX_IDS`，传入2398121714与未知值均按argparse非法选择退出2、不联网。
+
+### Added
+
+- **GUI直接删除已保存token**：开始页检测到保险库存在时，在“复用已保存 token（先探活）”旁显示“删除已保存 token”；即使保险库损坏/不可读或系统状态要求先清理也提供删除（复用仍要求可抓取状态），忙碌时禁用。
+- **确认与作用域**：`_delete_saved_token`先显示默认“否”的warning确认，消息包含sha8（仅可读元数据）并明确是永久删除本机副本、不撤销服务器会话、不清当前内存会话或游戏登录状态。确认后调用`token_store.delete_token()`，仅删本机保险库，成功则取消`save_token_var`自动保存勾选、复位`vault_saved_for_session`并重绘（按钮与已保存元数据消失，状态卡显示结果）。文件已不存在时视为无害no-op，不再弹确认。
+- **失败处理**：`TokenStoreError`仅记录类型名并弹“删除失败”，保留保险库、勾选状态与内存会话；提示可重试或用CLI `token delete`。诊断新增取消/请求/结果或失败类型，不含token或异常原文。其他页面、发送参数/协议、200上限、429与保险库格式未改。版本升至`0.5.0-alpha.6`。
+
+### Validation
+
+- 离线**195项unittest通过**（`python -X utf8 -m unittest discover -s tests -q`，13.847秒；alpha.5的193+2项GUI删除测试）；`py_compile -W error`、hygiene、`git diff --check`通过。
+- 奖励测试：GUI仅3项且239不在`REWARD_OPTIONS`/`REWARD_LABELS`、旧别名标签被`reward_mix_from_label`拒绝；选择奖章只产生1个`reward_mix_id=1276729503`计划，确认/响应说明同时含127与239但明确一次发奖；CLI仅3个规范choice，239与12345均invalid choice退出2；client保留4个已知映射且新selectable常量为3。
+- 删除测试：按钮仅保险库存在时显示，损坏/不可读仍可删，忙碌禁用，needs_cleanup状态仍显示删除但隐藏复用；取消不调用delete/不改变勾选与内存token；确认成功只删保险库、取消自动勾选、保留内存token/keyblock、更新状态并移除按钮；再次调用无对话框；异常保留保险库、不发网络、诊断无异常原文或token。
+- 手动源码真实Tk探针：用临时路径和合成UUID真实DPAPI保存保险库，GUI检测到两按钮；确认默认“no”，删除后`vault_metadata.exists=False`、勾选False、两按钮消失，状态提示已删除。另抓取960x830开始页/预演截图核对删除按钮与三项奖励文案，发送按钮仍固定可见。探针只读本机或使用临时文件，无真实抓包/网络奖励请求；无真实抓包的冻结GUI手工live。
+
+### Build/release status
+
+- **待 clean-tree 构建与发布后回填**。
+
 ## 0.5.0-alpha.5 — 2026-12-31
 
 ### Fixed

@@ -52,6 +52,13 @@ REWARD_MIX_TO_ACTIVITY: dict[int, int] = {
     REQUISITION_MIX_ID: 1967761220,
 }
 KNOWN_REWARD_MIX_IDS: tuple[int, ...] = tuple(REWARD_MIX_TO_ACTIVITY)
+# Product-facing reward choices: one entry per real reward activity.  Both medal
+# accounting IDs stay in REWARD_MIX_TO_ACTIVITY for compatibility/response
+# interpretation, but 2398121714 is only the cumulative counter returned beside
+# a medal grant and is not offered as a second selectable reward.
+SELECTABLE_REWARD_MIX_IDS: tuple[int, ...] = (
+    SUPER_CREDITS_MIX_ID, MEDALS_AVAILABLE_MIX_ID, REQUISITION_MIX_ID,
+)
 DEFAULT_REWARD_MIX_ID = SUPER_CREDITS_MIX_ID
 DEFAULT_DELAY_SECONDS = 0.75
 MAX_PASSES = 200
@@ -125,7 +132,7 @@ def activity_for_reward_mix(mix_id: int) -> int:
     there is no guessing or fallback to the historical three-request pass.
     """
     if not isinstance(mix_id, int) or isinstance(mix_id, bool) or mix_id not in REWARD_MIX_TO_ACTIVITY:
-        allowed = ", ".join(str(value) for value in KNOWN_REWARD_MIX_IDS)
+        allowed = ", ".join(str(value) for value in SELECTABLE_REWARD_MIX_IDS)
         raise ClientError(f"reward_mix_id must be one of: {allowed}")
     return REWARD_MIX_TO_ACTIVITY[mix_id]
 

@@ -6,11 +6,38 @@
 >
 > **前基线提交**：`fb54720b100205a5702f3a04366d382d1b8b3fd0`（`0.2.0-rc.1`）；rc.2 的代码/构建提交为 `59748bf96fab28d057d405543112ea091442d043`，最终文档提交以 `git log` 为准；下方 rc.1/0.2.0 记录保留为已验证基线
 >
-> **当前版本与形态**：`0.5.0-alpha.5`（修复用户截图反馈的GUI预演页主操作按钮消失：预览设置/规则放入独立垂直滚动区，“确认发送/确认再次发送”与“结束并清除会话”固定在滚动区下方、全局页脚上方；继承alpha.4的200轮上限/每批≤20与全部发送逻辑）。源码测试**193项通过**（新增1项真实Tk几何/滚轮回归）；前版alpha.4及更早保留历史。修复已做源码Tk多尺寸截图核对，未对真实抓包的冻结GUI做手工live；未签名无自动更新。
+> **当前版本与形态**：`0.5.0-alpha.6`（GUI奖励下拉框收敛为超级货币/奖章/申购点三项，不再把奖章的累计计数别名2398121714列为第二选项；CLI --mix-id仅接受三个规范ID，底层兼容映射保留。开始页新增带默认否确认的“删除已保存 token”，仅删本机DPAPI保险库并取消自动保存勾选，不撤销会话/不清内存）。源码测试**195项通过**；继承alpha.5固定操作栏/滚动区与alpha.4的200上限。仅离线测试、源码Tk截图与临时DPAPI保险库实际删除验证，未对真实抓包冻结GUI手工live；未签名无自动更新。
 
 这份文档给下一会话或下一位维护者直接接手用。聊天记录不是前提；先读本文，再按需查 [README](../README.md)、[SECURITY](../SECURITY.md)、[evidence](evidence.md)、[CHANGELOG](../CHANGELOG.md) 和源码。
 
-## 0.5.0-alpha.5 最新交接（2026-12-31，优先阅读）
+## 0.5.0-alpha.6 最新交接（2026-12-31，优先阅读）
+
+> 本段优先于历史。用户指出GUI奖励下拉框把共用活动170839374的奖章余额/累计总数列为两项可能误导，并指出GUI没有直接删除已保存token的选项。两项均已修复。
+
+### 奖励选项
+
+- `client.SELECTABLE_REWARD_MIX_IDS=(SUPER_CREDITS_MIX_ID, MEDALS_AVAILABLE_MIX_ID, REQUISITION_MIX_ID)`即三实际奖励。`KNOWN_REWARD_MIX_IDS`/`REWARD_MIX_TO_ACTIVITY`仍保留4个已观测ID；`activity_for_reward_mix`仍接受4映射以便底层兼容/响应解读，错误允许列表用3规范ID。
+- `gui.REWARD_OPTIONS`与`REWARD_LABELS`删掉`MEDALS_TOTAL_MIX_ID`，奖章标签“奖章 Medals · mixId 1276729503 · 活动 170839374”。下拉框说明改为“奖章发奖由170839374一次完成，响应同时列127...可用余额与239...累计总数；只发一次奖励；239不是第二选项”。确认框`medal_note`只对规范奖章ID显示“一次发奖的两项记账，不是两次奖励”。
+- `cli.py` choices改用`SELECTABLE_REWARD_MIX_IDS`；2398121714现在和未知值一样argparse invalid choice退出2（不读token/不联网）；help只列三个奖励并注明响应另有累计计数。结果解析仍可展示两项奖励。
+
+### GUI删除已保存token
+
+- `_build_start`提前读取一次`vault_metadata`并复用。存在保险库时显示“复用已保存 token（先探活）”和`_body_refs["delete_saved_token_btn"]`“删除已保存 token”；复用仍需can_capture，删除在needs_cleanup/blocked等状态也显示，忙碌时两按钮禁用；无保险库均隐藏。
+- `_delete_saved_token`：busy直接返回；无保险库显示提示并重绘不弹窗；有保险库弹`messagebox.askyesno(icon="warning", default="no")`，标题“删除已保存的 token？”，消息含sha8（可读时）或“无法读取/格式不支持”，明确永久删本机DPAPI副本、不撤销服务器会话、不影响当前内存会话与游戏登录。取消只记`[ui] saved-token delete cancelled`。
+- 确认后记`[ui] saved-token delete requested`并调用`token_store.delete_token()`（无参使用默认/测试覆盖路径）。成功：`save_token_var=False`、`vault_saved_for_session=False`、info_message设删除/已不存在结果并`_render`；按钮、已保存信息消失；内存token/keyblock/根状态不清。已不存在返回False按无害no-op显示提示。
+- `TokenStoreError`：记`[vault] delete failed: TokenStoreError`（不含异常原文），`messagebox.showerror("删除失败",...)`提示权限重试/CLI `token delete`，不改勾选/保险库/内存状态，不重绘。其他页面/发送逻辑不变；版本alpha.6。
+
+### 验证与边界
+
+- 全量`python -X utf8 -m unittest discover -s tests -q` **195 tests in 13.847s OK**（alpha.5的193+2 GUI删除用例）；`py_compile -W error`、hygiene、`git diff --check`通过。
+- 新增/修改测试覆盖：GUI三规范选项及旧别名拒绝；奖章规范选项请求127/活动170839374并说明响应成对非两次奖励；CLI仅三个choices，239与12345退出2；client4已知映射+3selectable；删除按钮存在/隐藏/损坏仍可删/忙碌禁用/needs_cleanup仍可删、取消、成功、再点无操作、失败保留状态且无秘密；既有结束会话“不删保险库”断言保持。
+- 手动真实Tk探针：临时目录设`HD2_BLUECOIN_VAULT_FILE`，真实DPAPI保存合成UUID；GUI两按钮显示，确认default=no，成功删除后vault_metadata.exists=False、勾选False、按钮消失、info显示已删除；无网络抓取/奖励。960x830源码Tk实际窗口截图核对开始页删除按钮与预演三项奖励文案/固定发送按钮。探针截图仅在仓外私有临时目录。**未对真实抓包的冻结GUI做手工live**。
+
+### 构建与发布记录
+
+- **待 clean-tree 构建与 GitHub 发布后回填实际 commit/BUILD_INFO/哈希/大小/CI/release id**。
+
+## 0.5.0-alpha.5 交接（2026-12-31，历史）
 
 > 本段优先于历史。用户截图反馈GUI预演页“开始发送的按钮会显示不出来”。根因是预览页主操作栏位于长设置/规则之后被定高窗口裁掉，不是发送逻辑故障；已改为固定操作栏+独立滚动内容并准备alpha.5修复版。
 

@@ -714,9 +714,9 @@ class CliTests(unittest.TestCase):
         expected = {
             2254107389: 2140130854,
             1276729503: 170839374,
-            2398121714: 170839374,
             3608481516: 1967761220,
         }
+        self.assertEqual(client.SELECTABLE_REWARD_MIX_IDS, tuple(expected))
         for mix_id, activity_id in expected.items():
             with self.subTest(mix_id=mix_id):
                 with mock.patch.object(cli, "redeem_passes", side_effect=AssertionError("network attempted")):
@@ -728,20 +728,23 @@ class CliTests(unittest.TestCase):
                 self.assertEqual(plan["max_requests"], 3)
                 self.assertNotIn(TOKEN, out)
 
-    def test_reward_mix_alias_flag_and_invalid_choice(self) -> None:
+    def test_reward_mix_alias_flag_accepts_only_canonical_choices(self) -> None:
         with mock.patch.object(cli, "redeem_passes", side_effect=AssertionError("network attempted")):
-            rc, out, err = self.run_cli([*self.base, "--reward-mix-id", "2398121714", "--json"])
+            rc, out, err = self.run_cli([*self.base, "--reward-mix-id", "1276729503", "--json"])
         self.assertEqual(rc, 0, err)
         plan = json.loads(out)
-        self.assertEqual(plan["reward_mix_id"], 2398121714)
+        self.assertEqual(plan["reward_mix_id"], 1276729503)
         self.assertEqual(plan["activities"], [170839374])
         self.assertEqual(plan["max_requests"], 1)
-        err_out = io.StringIO()
-        with contextlib.redirect_stderr(err_out), contextlib.redirect_stdout(io.StringIO()):
-            with self.assertRaises(SystemExit) as ctx:
-                cli.main([*self.base, "--mix-id", "12345", "--confirm-send"])
-        self.assertEqual(ctx.exception.code, 2)
-        self.assertIn("invalid choice", err_out.getvalue())
+        for invalid in ("2398121714", "12345"):
+            with self.subTest(invalid=invalid):
+                err_out = io.StringIO()
+                with mock.patch.object(cli, "redeem_passes", side_effect=AssertionError("network attempted")), \
+                     contextlib.redirect_stderr(err_out), contextlib.redirect_stdout(io.StringIO()):
+                    with self.assertRaises(SystemExit) as ctx:
+                        cli.main([*self.base, "--mix-id", invalid, "--confirm-send"])
+                self.assertEqual(ctx.exception.code, 2)
+                self.assertIn("invalid choice", err_out.getvalue())
 
 
 if __name__ == "__main__":

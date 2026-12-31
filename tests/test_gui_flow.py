@@ -452,40 +452,49 @@ class GuiFlowTests(unittest.TestCase):
         self.assertEqual(self.backend.redeem_calls, [])
         self.assertEqual(app.phase, "preview")
 
-    def test_gui_reward_options_map_all_mixids_and_unknown_is_rejected(self) -> None:
+    def test_gui_reward_options_show_only_three_canonical_rewards(self) -> None:
         self.assertEqual([mix_id for mix_id, _label in gui.REWARD_OPTIONS],
-                         [2254107389, 1276729503, 3608481516, 2398121714])
+                         [2254107389, 1276729503, 3608481516])
+        self.assertEqual(set(gui.REWARD_LABELS), {2254107389, 1276729503, 3608481516})
+        self.assertNotIn(client.MEDALS_TOTAL_MIX_ID, gui.REWARD_LABELS)
         for mix_id, label in gui.REWARD_OPTIONS:
             self.assertIn(str(mix_id), label)
             self.assertIn(str(client.activity_for_reward_mix(mix_id)), label)
             self.assertEqual(gui.reward_mix_from_label(label), mix_id)
-        with self.assertRaises(ValueError):
-            gui.reward_mix_from_label("not a reward option")
+        medal_label = gui.REWARD_LABELS[client.MEDALS_AVAILABLE_MIX_ID]
+        self.assertNotIn(str(client.MEDALS_TOTAL_MIX_ID), medal_label)
+        for bad in ("not a reward option", "奖章累计总数 · mixId 2398121714 · 同一活动 170839374（别名）"):
+            with self.assertRaises(ValueError):
+                gui.reward_mix_from_label(bad)
 
-    def test_medal_total_alias_selects_one_activity_and_explains_pair(self) -> None:
+    def test_medal_choice_selects_one_activity_and_explains_response_pair(self) -> None:
         app = self.app
         app._start_capture()
         self._pump(lambda: app.phase == "preview" and not app.busy)
         self.assertIsNotNone(getattr(app, "reward_combo", None))
         self.assertEqual(str(app.reward_combo.cget("state")), "readonly")
         self.assertEqual(tuple(app.reward_combo.cget("values")), tuple(label for _mix, label in gui.REWARD_OPTIONS))
+        self.assertEqual(len(app.reward_combo.cget("values")), 3)
         self.assertEqual(app._selected_reward_mix_id(), client.DEFAULT_REWARD_MIX_ID)
-        self.backend.report = sample_report(client.MEDALS_TOTAL_MIX_ID)
-        app.reward_choice_var.set(gui.REWARD_LABELS[client.MEDALS_TOTAL_MIX_ID])
-        self.assertEqual(app._selected_reward_mix_id(), client.MEDALS_TOTAL_MIX_ID)
+        self.backend.report = sample_report(client.MEDALS_AVAILABLE_MIX_ID)
+        app.reward_choice_var.set(gui.REWARD_LABELS[client.MEDALS_AVAILABLE_MIX_ID])
+        self.assertEqual(app._selected_reward_mix_id(), client.MEDALS_AVAILABLE_MIX_ID)
         with mock.patch.object(gui.messagebox, "askyesno", return_value=True) as ask:
             app._confirm_and_send()
         ask.assert_called_once()
         message = ask.call_args.kwargs.get("message", "")
+        self.assertIn("1276729503", message)
         self.assertIn("2398121714", message)
         self.assertIn("170839374", message)
         self.assertIn("每轮仅 1 条签名 POST", message)
-        self.assertIn("同一个活动", message)
-        self.assertIn("同时包含可用奖章与累计总数", message)
+        self.assertIn("只发送活动 170839374 一次", message)
+        self.assertIn("一次发奖的两项记账", message)
+        self.assertIn("不是两次奖励", message)
+        self.assertNotIn("选其中任意一项", message)
         self._pump(lambda: app.phase == "result" and not app.busy)
         self.assertEqual(len(self.backend.redeem_calls), 1)
         call = self.backend.redeem_calls[0]
-        self.assertEqual(call["reward_mix_id"], client.MEDALS_TOTAL_MIX_ID)
+        self.assertEqual(call["reward_mix_id"], client.MEDALS_AVAILABLE_MIX_ID)
         self.assertEqual(call["passes"], 1)
         self.assertNotIn("activities", call)
         self.assertEqual(app.report["requests_sent"], 1)
@@ -497,8 +506,8 @@ class GuiFlowTests(unittest.TestCase):
         self.assertIn("1276729503 × 2", values[0][6])
         self.assertIn("2398121714 × 2", values[0][6])
         diag = "\n".join(app.diag_lines)
-        self.assertIn("reward_mix_id=2398121714, activity_id=170839374", diag)
-        self.assertIn("reward_mix_id=2398121714", diag[diag.rfind("[send] finished"):])
+        self.assertIn("reward_mix_id=1276729503, activity_id=170839374", diag)
+        self.assertIn("reward_mix_id=1276729503", diag[diag.rfind("[send] finished"):])
 
     def test_invalid_gui_reward_selection_blocks_send_without_network(self) -> None:
         app = self.app
@@ -769,19 +778,131 @@ class GuiFlowTests(unittest.TestCase):
         self.assertNotIn(TOKEN, diag + app.info_message)
         self.assertEqual(self.backend.redeem_calls, [])
 
-    def test_saved_token_button_only_when_vault_exists(self) -> None:
+    def test_saved_token_buttons_only_when_vault_exists(self) -> None:
         app = self.app
         with mock.patch.object(gui.token_store, "vault_metadata", return_value={"exists": False}):
             app._render()
             texts = widget_texts(app.body)
         self.assertNotIn("复用已保存 token（先探活）", texts)
+        self.assertNotIn("删除已保存 token", texts)
         meta = {"exists": True, "readable": True, "token_sha8": gui.token_sha8(TOKEN), "saved_utc": "2026-12-30T00:00:00+00:00"}
         with mock.patch.object(gui.token_store, "vault_metadata", return_value=meta):
             app._render()
             texts = widget_texts(app.body)
+            self.assertEqual(str(app._body_refs["delete_saved_token_btn"].cget("state")), "normal")
         self.assertIn("复用已保存 token（先探活）", texts)
+        self.assertIn("删除已保存 token", texts)
         self.assertIn("加密保存 token 到本地", "\n".join(texts))
         self.assertIn("已保存 token：", "\n".join(texts))
+        # Unreadable/corrupt vaults can still be displayed and explicitly deleted, but stay disabled while busy.
+        with mock.patch.object(gui.token_store, "vault_metadata", return_value={"exists": True, "readable": False}):
+            app.busy = True
+            app._render()
+            self.assertEqual(str(app._body_refs["delete_saved_token_btn"].cget("state")), "disabled")
+            texts = widget_texts(app.body)
+        self.assertIn("文件存在但无法读取或格式不支持", "\n".join(texts))
+        self.assertIn("删除已保存 token", texts)
+        # Cleanup/recheck state cannot reuse the vault, but the local delete action stays available.
+        app.busy = False
+        app.system_status = gm.SystemStatus("needs_cleanup", "检测到遗留状态", "请先清理", False, True, None)
+        with mock.patch.object(gui.token_store, "vault_metadata", return_value=meta):
+            app._render()
+            texts = widget_texts(app.body)
+            self.assertEqual(str(app._body_refs["delete_saved_token_btn"].cget("state")), "normal")
+        self.assertIn("删除已保存 token", texts)
+        self.assertNotIn("复用已保存 token（先探活）", texts)
+        self.assertIn("清理残留", texts)
+
+    def test_delete_saved_token_confirmation_cancel_success_and_absent_are_isolated(self) -> None:
+        app = self.app
+        digest = gui.token_sha8(TOKEN)
+        state = {"meta": {"exists": True, "readable": True, "token_sha8": digest, "saved_utc": "2026-12-30T00:00:00+00:00"}}
+        def metadata():
+            return dict(state["meta"])
+        def remove():
+            if not state["meta"].get("exists"):
+                return False
+            state["meta"] = {"exists": False}
+            return True
+        app.save_token_var.set(True)
+        app.token = TOKEN; app.keyblock = BLOCK; app.token_sha8 = digest
+        app.vault_saved_for_session = True
+        with mock.patch.object(gui.token_store, "vault_metadata", side_effect=metadata), \
+             mock.patch.object(gui.token_store, "delete_token", side_effect=remove) as delete, \
+             mock.patch.object(gui.messagebox, "askyesno", return_value=False) as ask:
+            app._render()
+            self.assertIn("删除已保存 token", widget_texts(app.body))
+            app._delete_saved_token()  # cancel: default-No question, nothing deleted or reset
+            ask.assert_called_once()
+            prompt = ask.call_args.kwargs.get("message", "")
+            self.assertEqual(ask.call_args.kwargs.get("default"), "no")
+            self.assertIn("永久删除", prompt)
+            self.assertIn(f"sha8={digest}", prompt)
+            self.assertIn("不会撤销服务器会话", prompt)
+            self.assertIn("当前内存中的会话", prompt)
+            self.assertNotIn(TOKEN, prompt)
+            delete.assert_not_called()
+            self.assertTrue(state["meta"]["exists"])
+            self.assertTrue(app.save_token_var.get() and app.vault_saved_for_session)
+            self.assertIs(app.token, TOKEN)
+            self.assertEqual(app.keyblock, BLOCK)
+            self.assertIn("[ui] saved-token delete cancelled", "\n".join(app.diag_lines))
+            # Confirm: only the saved vault and its auto-save opt-in are cleared.
+            ask.return_value = True
+            ask.reset_mock()
+            app._delete_saved_token()
+            ask.assert_called_once()
+            delete.assert_called_once_with()
+            self.assertEqual(app.token, TOKEN)
+            self.assertEqual(app.keyblock, BLOCK)
+            self.assertEqual(app.token_sha8, digest)
+            self.assertFalse(app.save_token_var.get())
+            self.assertFalse(app.vault_saved_for_session)
+            self.assertIn("已删除保存的 token 保险库", app.info_message or "")
+            self.assertIn("已删除保存的 token 保险库", app.status_detail.cget("text"))
+            self.assertNotIn("删除已保存 token", widget_texts(app.body))
+            self.assertNotIn("复用已保存 token（先探活）", widget_texts(app.body))
+            diag = "\n".join(app.diag_lines)
+            self.assertIn("[ui] saved-token delete requested", diag)
+            self.assertIn("[vault] saved token delete result removed=True", diag)
+            self.assertNotIn(TOKEN, diag + (app.info_message or "") + "\n".join(widget_texts(app.body)))
+            # A second click / an already absent vault is a harmless no-op without another dialog.
+            ask.reset_mock()
+            app._delete_saved_token()
+            ask.assert_not_called()
+            self.assertEqual(delete.call_count, 1)
+            self.assertIn("没有可删除的已保存 token", app.info_message or "")
+
+    def test_delete_saved_token_failure_keeps_vault_and_never_leaks_secret(self) -> None:
+        app = self.app
+        digest = gui.token_sha8(TOKEN)
+        meta = {"exists": True, "readable": True, "token_sha8": digest, "saved_utc": "2026-12-30T00:00:00+00:00"}
+        app.save_token_var.set(True); app.vault_saved_for_session = True
+        secret_error = "could not delete synthetic-secret"
+        with mock.patch.object(gui.token_store, "vault_metadata", return_value=meta), \
+             mock.patch.object(gui.token_store, "delete_token", side_effect=gui.token_store.TokenStoreError(secret_error)) as delete, \
+             mock.patch.object(gui.messagebox, "askyesno", return_value=True) as ask, \
+             mock.patch.object(gui.messagebox, "showerror") as error:
+            app._render()
+            app.busy = True
+            app._delete_saved_token()  # busy guard
+            ask.assert_not_called(); delete.assert_not_called(); error.assert_not_called()
+            app.busy = False
+            app._delete_saved_token()
+        ask.assert_called_once()
+        delete.assert_called_once_with()
+        error.assert_called_once()
+        self.assertEqual(error.call_args.args[0], "删除失败")
+        detail = error.call_args.args[1]
+        self.assertIn("无法删除已保存的 token", detail)
+        self.assertIn("token delete", detail)
+        self.assertNotIn("synthetic-secret", detail + "\n".join(app.diag_lines) + (app.info_message or ""))
+        self.assertNotIn(TOKEN, detail + "\n".join(app.diag_lines) + "\n".join(widget_texts(app.body)))
+        self.assertTrue(app.save_token_var.get())
+        self.assertTrue(app.vault_saved_for_session)
+        self.assertEqual(app.phase, "start")
+        self.assertIn("删除已保存 token", widget_texts(app.body))
+        self.assertIn("[vault] delete failed: TokenStoreError", "\n".join(app.diag_lines))
 
     def test_saved_token_reuse_probes_in_worker_then_previews_without_sending(self) -> None:
         app = self.app
