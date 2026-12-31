@@ -37,7 +37,7 @@
 
 - **构建/CI**：干净detached worktree来自`a2bc53c2869ba902344437af2ddd1d2dbd5e95f0`；BUILD_INFO version`0.5.0-alpha.6`、source_tree_dirty=no、UTC`2026-12-31T07:28:13.687864+00:00`、Python3.13.9/PyInstaller6.16.0、unsigned、live_validated=no；构建内195 tests OK（17.163秒）。CI（`checks` run`52923512414`）success。
 - **资产/冻结smoke**：portable `f0486cf0…e336cc7`（17,625,310 bytes）、CLI-only `ad7cd724…c471131`（15,274,104 bytes）、GUI-only `1361e788…7bf7b`（15,474,394 bytes），各980唯一entries；manifest359 bytes digest`d3cf8985…a5077d6`，sha256sum -c全OK。构建smoke与两分包解压smoke通过；EDITION.txt更新为alpha.6奖励规范/GUI删除说明和有效命令。冻结GUI仅初始化；冻结CLI探针证明127奖章退出0/活动170839374、239退出2仅列3规范choice，help注明239是累计计数。
-- **发布**：待创建GitHub pre-release并上载四资产；发布后回填release id、服务端digest/大小、tag/target与文档CI。
+- **已发布并核对（2026-12-31T07:34:42Z）**：GitHub pre-release `v0.5.0-alpha.6`（release id505048836，draft=false/prerelease=true，target/tag ref`b7901ba5de64bb94eff9c1b13dd5906fd4256e87`，https://github.com/deepseekv41flash/hd2-bluecoin-case/releases/tag/v0.5.0-alpha.6 ）。四资产state=uploaded且服务端digest/大小与本地、README和发布说明一致：portable id976643689、17,625,310 bytes；CLI-only id976649807、15,274,104；GUI-only id976656342、15,474,394；manifest id976643136、359 bytes。源提交a2bc53c run52923512414success；构建记录/发布说明b7901ba的run52923857668及tag push run52924458534均success。归档来自clean tree`a2bc53c`，后续文档提交不改ZIP；包内预发布文案时点见evidence §18.4。两项UI修复在源码Tk/临时DPAPI验证，冻结CLI选择探针通过；冻结GUI仅初始化，未真实抓包冻结GUI手工live。
 
 ## 0.5.0-alpha.5 交接（2026-12-31，历史）
 
