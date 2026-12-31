@@ -597,6 +597,8 @@ class GuiFlowTests(unittest.TestCase):
         app.send_mode_var.set(dict(gui.SEND_MODE_OPTIONS)["burst"])
         self.assertEqual(tuple(state(w) for w in (app.passes_spin, app.interval_spin)), ("disabled", "disabled"))
         self.assertEqual(tuple(state(w) for w in (app.batch_size_spin, app.batch_count_spin, app.batch_cooldown_spin)), ("normal", "normal", "normal"))
+        # Spinbox click ranges: total rounds/steady rounds/batch count up to 200, per-batch stays bounded at 20.
+        self.assertEqual(tuple(int(float(w.cget("to"))) for w in (app.passes_spin, app.batch_size_spin, app.batch_count_spin)), (200, 20, 200))
         app.batch_size_var.set("3")
         app.batch_count_var.set("2")
         self.assertEqual(app.total_rounds_var.get(), "总轮数 = 每批 3 条 × 2 批 = 6 轮")
@@ -605,7 +607,13 @@ class GuiFlowTests(unittest.TestCase):
         self.assertEqual(app.total_rounds_var.get(), "总轮数 = 每批 8 条 × 2 批 = 16 轮")
         app.batch_size_var.set("9")
         app.batch_count_var.set("3")
-        self.assertIn("总轮数 = 每批 9 条 × 3 批 = 27 轮（超过 20 轮上限）", app.total_rounds_var.get())
+        self.assertEqual(app.total_rounds_var.get(), "总轮数 = 每批 9 条 × 3 批 = 27 轮")
+        app.batch_size_var.set("19")
+        app.batch_count_var.set("11")
+        self.assertIn("总轮数 = 每批 19 条 × 11 批 = 209 轮（超过 200 轮上限）", app.total_rounds_var.get())
+        app.batch_size_var.set("10")
+        app.batch_count_var.set("20")
+        self.assertEqual(app.total_rounds_var.get(), "总轮数 = 每批 10 条 × 20 批 = 200 轮")
         app.batch_size_var.set("x")
         self.assertIn("请输入整数", app.total_rounds_var.get())
         # Back to steady: batch inputs become disabled and derived label is cleared; values are retained.
@@ -622,8 +630,8 @@ class GuiFlowTests(unittest.TestCase):
         app._render()
         app.send_mode_var.set(dict(gui.SEND_MODE_OPTIONS)["burst"])
         cases = [("2", "2", "-1"), ("2", "2", "301"), ("2", "2", "nan"), ("2", "2", "x"),
-                 ("0", "2", "65"), ("21", "2", "65"), ("2", "0", "65"), ("2", "21", "65"),
-                 ("1.5", "2", "65"), ("2", "x", "65"), ("3", "7", "65"), ("9", "3", "65")]
+                 ("0", "2", "65"), ("21", "2", "65"), ("2", "0", "65"), ("2", "201", "65"),
+                 ("1.5", "2", "65"), ("2", "x", "65"), ("3", "71", "65"), ("19", "11", "65")]
         for batch_size, batch_count, cooldown in cases:
             with self.subTest(batch_size=batch_size, batch_count=batch_count, cooldown=cooldown):
                 app.batch_size_var.set(batch_size)

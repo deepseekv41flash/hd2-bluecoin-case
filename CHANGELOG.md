@@ -2,6 +2,23 @@
 
 本项目遵循语义化版本风格的 `X.Y.Z[-alpha.N]`；新功能先进入 alpha，实机验证后转 rc，稳定后转正式版。
 
+## 0.5.0-alpha.4 — 2026-12-31
+
+### Changed
+
+- **有限总轮数上限20→200**：`MAX_PASSES=200`，新增独立`MAX_BATCH_SIZE=20`。`validate_send_policy`对burst用`MAX_BATCH_SIZE`校验每批条数，用`MAX_PASSES`校验批次数与乘积≤200；steady轮数上限同为200。默认值全部不变（steady 1轮/25秒；burst每批8条×1批=8轮、批后65秒；429默认65秒/最多3次等待），仍只发送完整批次、无尾批。200是有限可选上限，不是建议一次跑满或安全配额；未增加无限模式或并发。
+- **GUI**：`steady`轮数标签/Spinbox为1–200；`burst`每批条数Spinbox为1–20（标签动态），批次数Spinbox为1–200，只读总轮数显示乘积、超限提示“超过200轮上限”。说明文案动态使用上限值；alpha.3的按模式启用/禁用控件、派生公式、确认框/警告、同会话复测与仅401/403失效门禁不变。
+- **CLI/模型**：`parse_mode_send_plan`中steady只解析轮数1–200；burst只解析每批条数1–20、批次数1–200、批后冷却0–300，乘积>200报错且完整批次；`parse_send_plan`的轮数上限动态取`MAX_PASSES`。argparse帮助同步`--passes`1..200、`--batch-size`1..20、`--batch-count`1..200、乘积≤200；越界/乘积超限在联网前退出2。版本升至`0.5.0-alpha.4`。
+
+### Validation
+
+- 离线**192项unittest通过**（`python -X utf8 -m unittest discover -s tests -q`，用时约15秒）；`python -X utf8 -W error -m py_compile hd2bluecoin/*.py tests/*.py`通过。边界用例更新：steady`--passes 200`与burst`10×20=200`接受；`--passes 201`、`batch_count=201`、`batch_size=21`拒绝；乘积`3×71=213`、`9×23=207`、`19×11=209`拒绝；原`9×3=27`现为合法且不再警告。覆盖client策略、gui_model解析与错误文案、CLI退出/警告及动态帮助文本、真实Tk Spinbox点击范围（passes/batch_count=200、batch_size=20）与流程。
+- **边界**：仅离线mock/Tk测试；未对新上限或更大批量做真实账号/冻结GUI live，未验证200轮连续发送、429耗尽或服务端长期行为；每批≥9条历史失败边界警告仍保留，默认冷却与重试未放宽。
+
+### Build/release status
+
+- **待 clean-tree 构建与发布后回填**。
+
 ## 0.5.0-alpha.3 — 2026-12-31
 
 ### Changed

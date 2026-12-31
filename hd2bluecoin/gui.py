@@ -29,7 +29,7 @@ from .client import (
     DEFAULT_DELAY_SECONDS, DEFAULT_PASS_INTERVAL_SECONDS, DEFAULT_REWARD_MIX_ID,
     DEFAULT_RATE_LIMIT_COOLDOWN_SECONDS, DEFAULT_MAX_RATE_LIMIT_RETRIES,
     DEFAULT_BATCH_SIZE, DEFAULT_BATCH_COUNT, DEFAULT_BATCH_COOLDOWN_SECONDS,
-    LEGACY_KEY_ID, LEGACY_UA, MAX_PASSES, MEDALS_AVAILABLE_MIX_ID, MEDALS_TOTAL_MIX_ID,
+    LEGACY_KEY_ID, LEGACY_UA, MAX_PASSES, MAX_BATCH_SIZE, MEDALS_AVAILABLE_MIX_ID, MEDALS_TOTAL_MIX_ID,
     REQUISITION_MIX_ID, SUPER_CREDITS_MIX_ID, activity_for_reward_mix, redeem_passes,
     probe_token, validate_run_inputs,
 )
@@ -692,16 +692,16 @@ class BlueCoinApp:
         tk.Label(mode_row, text="只启用当前模式参数", font=(FONT, 9), fg=COLORS["muted"], bg=COLORS["card"]).pack(side="left")
         # Burst inputs: batch size x batch count -> total rounds is derived, never a base input.
         burst_row = tk.Frame(plan_inner, bg=COLORS["card"]); burst_row.pack(fill="x", pady=(0, 3))
-        tk.Label(burst_row, text="每批条数（1–20）", font=(FONT, 10), fg=COLORS["text"], bg=COLORS["card"]).pack(side="left")
-        self.batch_size_spin = tk.Spinbox(burst_row, from_=1, to=MAX_PASSES, textvariable=self.batch_size_var, width=4, font=(FONT, 10)); self.batch_size_spin.pack(side="left", padx=(5, 10))
-        tk.Label(burst_row, text="批次数（1–20）", font=(FONT, 10), fg=COLORS["text"], bg=COLORS["card"]).pack(side="left")
+        tk.Label(burst_row, text=f"每批条数（1–{MAX_BATCH_SIZE}）", font=(FONT, 10), fg=COLORS["text"], bg=COLORS["card"]).pack(side="left")
+        self.batch_size_spin = tk.Spinbox(burst_row, from_=1, to=MAX_BATCH_SIZE, textvariable=self.batch_size_var, width=4, font=(FONT, 10)); self.batch_size_spin.pack(side="left", padx=(5, 10))
+        tk.Label(burst_row, text=f"批次数（1–{MAX_PASSES}）", font=(FONT, 10), fg=COLORS["text"], bg=COLORS["card"]).pack(side="left")
         self.batch_count_spin = tk.Spinbox(burst_row, from_=1, to=MAX_PASSES, textvariable=self.batch_count_var, width=4, font=(FONT, 10)); self.batch_count_spin.pack(side="left", padx=(5, 10))
         tk.Label(burst_row, text="批后冷却 / 秒", font=(FONT, 10), fg=COLORS["text"], bg=COLORS["card"]).pack(side="left")
         self.batch_cooldown_spin = tk.Spinbox(burst_row, from_=0, to=300, textvariable=self.batch_cooldown_var, width=5, font=(FONT, 10)); self.batch_cooldown_spin.pack(side="left", padx=(5, 10))
         tk.Label(burst_row, textvariable=self.total_rounds_var, font=(FONT, 10, "bold"), fg=COLORS["accent"], bg=COLORS["card"]).pack(side="left")
         # Steady inputs: rounds and per-round interval only.
         plan_row = tk.Frame(plan_inner, bg=COLORS["card"]); plan_row.pack(fill="x", pady=(0, 3))
-        tk.Label(plan_row, text="轮数（1–20）", font=(FONT, 10), fg=COLORS["text"],
+        tk.Label(plan_row, text=f"轮数（1–{MAX_PASSES}）", font=(FONT, 10), fg=COLORS["text"],
                  bg=COLORS["card"]).pack(side="left")
         self.passes_spin = tk.Spinbox(
             plan_row, from_=1, to=MAX_PASSES, textvariable=self.passes_var, width=5,
@@ -717,7 +717,7 @@ class BlueCoinApp:
         self.interval_spin.pack(side="left", padx=(6, 12))
         self._add(
             f"稳妥间隔（默认）：只设置轮数与轮间冷却（默认 {DEFAULT_PASS_INTERVAL_SECONDS:g}s），批量参数禁用。"
-            f"短间隔连发后长等待：只设置每批条数、批次数与批后冷却；总轮数=每批条数×批次数（最多20），批内连续发、每满批后冷却（默认{DEFAULT_BATCH_SIZE}条/批、{DEFAULT_BATCH_COOLDOWN_SECONDS:g}s）。"
+            f"短间隔连发后长等待：只设置每批条数、批次数与批后冷却；总轮数=每批条数×批次数（最多{MAX_PASSES}轮，每批最多{MAX_BATCH_SIZE}条），批内连续发、每满批后冷却（默认{DEFAULT_BATCH_SIZE}条/批、{DEFAULT_BATCH_COOLDOWN_SECONDS:g}s）。"
             "HTTP 429 不再立即终止：等待约65s后对未成功的那一轮做有界重试（默认最多3次），仍失败则停；其他失败/空奖励即停。"
             "复用本次会话，每轮/重试都重新生成随机字段并重新签名。",
             size=9, fg=COLORS["muted"], bg=COLORS["card"], parent=plan_inner, pady=(0, 0), wraplength=820,

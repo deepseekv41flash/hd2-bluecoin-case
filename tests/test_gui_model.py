@@ -202,7 +202,8 @@ class ErrorTranslationTests(unittest.TestCase):
     def test_parse_send_plan_bounds_and_messages(self) -> None:
         self.assertEqual(gm.parse_send_plan(" 1 ", "5"), (1, 5.0))
         self.assertEqual(gm.parse_send_plan("20", "0"), (20, 0.0))
-        for passes_text, interval_text in ((0, 5), (21, 5), ("1.5", 5), ("x", 5),
+        self.assertEqual(gm.parse_send_plan("200", "0"), (200, 0.0))
+        for passes_text, interval_text in ((0, 5), (201, 5), ("1.5", 5), ("x", 5),
                                            (1, -1), (1, 301), (1, "nan"), (1, "inf"), (1, "x")):
             with self.subTest(passes=passes_text, interval=interval_text):
                 with self.assertRaises(ValueError):
@@ -231,6 +232,7 @@ class ErrorTranslationTests(unittest.TestCase):
             {"mode": "burst", "passes": 6, "pass_interval": None, "batch_size": 2, "batch_count": 3, "batch_cooldown": 65.5},
         )
         self.assertEqual(gm.parse_mode_send_plan("burst", "0", "invalid", "4", "5", "300")["passes"], 20)
+        self.assertEqual(gm.parse_mode_send_plan("burst", "x", "x", "10", "20", "300")["passes"], 200)
         for mode in (None, "", "fast", "STORM"):
             with self.subTest(bad_mode=mode):
                 with self.assertRaises(ValueError):
@@ -239,20 +241,20 @@ class ErrorTranslationTests(unittest.TestCase):
             with self.subTest(batch_size=batch_size):
                 with self.assertRaises(ValueError):
                     gm.parse_mode_send_plan("burst", "5", "25", batch_size, "2", "65")
-        for batch_count in ("0", "21", "-1", "1.5", "x", "", "nan"):
+        for batch_count in ("0", "201", "-1", "1.5", "x", "", "nan"):
             with self.subTest(batch_count=batch_count):
                 with self.assertRaises(ValueError):
                     gm.parse_mode_send_plan("burst", "5", "25", "2", batch_count, "65")
-        for batch_size, batch_count in (("3", "7"), ("9", "3"), ("20", "2")):
+        for batch_size, batch_count in (("3", "71"), ("9", "23"), ("19", "11")):
             with self.subTest(batch_size=batch_size, batch_count=batch_count):
                 with self.assertRaises(ValueError) as ctx:
                     gm.parse_mode_send_plan("burst", "1", "25", batch_size, batch_count, "65")
-                self.assertIn("不能超过 20 轮", str(ctx.exception))
+                self.assertIn("不能超过 200 轮", str(ctx.exception))
         for cooldown in ("-0.1", "300.1", "nan", "inf", "x", ""):
             with self.subTest(cooldown=cooldown):
                 with self.assertRaises(ValueError):
                     gm.parse_mode_send_plan("burst", "5", "25", "2", "2", cooldown)
-        for passes, interval in (("0", "25"), ("21", "25"), ("1", "-1"), ("1", "301"), ("x", "25"), ("1", "nan")):
+        for passes, interval in (("0", "25"), ("201", "25"), ("1", "-1"), ("1", "301"), ("x", "25"), ("1", "nan")):
             with self.subTest(passes=passes, interval=interval):
                 with self.assertRaises(ValueError):
                     gm.parse_mode_send_plan("steady", passes, interval, "invalid", "invalid", "invalid")

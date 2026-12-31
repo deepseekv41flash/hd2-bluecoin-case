@@ -54,7 +54,8 @@ REWARD_MIX_TO_ACTIVITY: dict[int, int] = {
 KNOWN_REWARD_MIX_IDS: tuple[int, ...] = tuple(REWARD_MIX_TO_ACTIVITY)
 DEFAULT_REWARD_MIX_ID = SUPER_CREDITS_MIX_ID
 DEFAULT_DELAY_SECONDS = 0.75
-MAX_PASSES = 20
+MAX_PASSES = 200
+MAX_BATCH_SIZE = 20
 DEFAULT_PASS_INTERVAL_SECONDS = 25.0
 DEFAULT_RATE_LIMIT_COOLDOWN_SECONDS = 65.0
 DEFAULT_MAX_RATE_LIMIT_RETRIES = 3
@@ -504,8 +505,8 @@ def validate_send_policy(
     if send_mode not in ("steady", "burst"):
         raise ClientError("send_mode must be 'steady' or 'burst'")
     if send_mode == "burst":
-        if not isinstance(batch_size, int) or isinstance(batch_size, bool) or not (1 <= batch_size <= MAX_PASSES):
-            raise ClientError(f"batch_size must be an integer between 1 and {MAX_PASSES}")
+        if not isinstance(batch_size, int) or isinstance(batch_size, bool) or not (1 <= batch_size <= MAX_BATCH_SIZE):
+            raise ClientError(f"batch_size must be an integer between 1 and {MAX_BATCH_SIZE}")
         if batch_count is not None:
             if not isinstance(batch_count, int) or isinstance(batch_count, bool) or not (1 <= batch_count <= MAX_PASSES):
                 raise ClientError(f"batch_count must be an integer between 1 and {MAX_PASSES}")

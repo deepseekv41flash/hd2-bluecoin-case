@@ -4,10 +4,12 @@
 
 0.2.0 起，产品有两种形态：
 
-- **Windows x64 便携包（onedir ZIP，无需安装 Python/Git）**：图形界面 `HD2 BlueCoin Case.exe` + 命令行 `hd2-bluecoin.exe` 共用 `_internal/`。当前预发布版为 **[v0.5.0-alpha.3](https://github.com/deepseekv41flash/hd2-bluecoin-case/releases/tag/v0.5.0-alpha.3)**（**按模式禁用不适用控件；burst基础参数改为每批条数×批次数并自动计算总轮数**，继承alpha.2同会话反复测试工作台与alpha.1的429/连发/DPAPI保险库；功能候选alpha，尚未对新功能做实机live）；附带合并便携包及CLI-only/GUI-only ZIP与`SHA256SUMS.txt`。历史**[v0.5.0-alpha.2](https://github.com/deepseekv41flash/hd2-bluecoin-case/releases/tag/v0.5.0-alpha.2)**、**[v0.5.0-alpha.1](https://github.com/deepseekv41flash/hd2-bluecoin-case/releases/tag/v0.5.0-alpha.1)**、**[v0.4.0-alpha.2](https://github.com/deepseekv41flash/hd2-bluecoin-case/releases/tag/v0.4.0-alpha.2)**等保留可下载。由[`tools/build_portable.py`](tools/build_portable.py)构建；**未做Authenticode签名**。
+- **Windows x64 便携包（onedir ZIP，无需安装 Python/Git）**：图形界面 `HD2 BlueCoin Case.exe` + 命令行 `hd2-bluecoin.exe` 共用 `_internal/`。当前预发布版为 **[v0.5.0-alpha.4](https://github.com/deepseekv41flash/hd2-bluecoin-case/releases/tag/v0.5.0-alpha.4)**（**将有限总轮数上限提高到200；每批条数上限保持20，burst按每批条数×批次数推导总轮数**，继承alpha.3按模式禁用控件与alpha.2同会话反复测试工作台；功能候选alpha，尚未对新上限做实机live）；附带合并便携包及CLI-only/GUI-only ZIP与`SHA256SUMS.txt`。历史**[v0.5.0-alpha.3](https://github.com/deepseekv41flash/hd2-bluecoin-case/releases/tag/v0.5.0-alpha.3)**、**[v0.5.0-alpha.2](https://github.com/deepseekv41flash/hd2-bluecoin-case/releases/tag/v0.5.0-alpha.2)**、**[v0.5.0-alpha.1](https://github.com/deepseekv41flash/hd2-bluecoin-case/releases/tag/v0.5.0-alpha.1)**、**[v0.4.0-alpha.2](https://github.com/deepseekv41flash/hd2-bluecoin-case/releases/tag/v0.4.0-alpha.2)**等保留可下载。由[`tools/build_portable.py`](tools/build_portable.py)构建；**未做Authenticode签名**。
 - **源码 / pip 安装**：`python -m hd2bluecoin ...` 保留给自动化、高级用户与测试；也可 `python -m hd2bluecoin.gui` 或安装后的 `hd2-bluecoin-gui`。
 
-> **当前版本状态（0.5.0-alpha.3，2026-12-31）**：修正alpha.2的burst参数模型与界面误导。顶部预演设置现在**按发送模式启用/禁用输入**：`steady`只可编辑“轮数”和“轮间冷却”，每批条数、批次数、批后冷却禁用；`burst`只可编辑**每批条数、批次数、批后冷却**，“轮数”和“轮间冷却”禁用。burst的**总轮数不再是输入**，只读显示`总轮数 = 每批条数 × 批次数`（乘积上限20；每批1–20、批次数1–20），每次恰好发送完整批次，不存在不足一批的尾批。确认框显示乘法公式/总轮数，每批≥9条或批后冷却<60秒有风险警告。CLI同步：burst只用`--batch-size × --batch-count`并推导总pass数，`--passes`/`--pass-interval`仅steady；显式传入不适用于当前模式的flag退出2；`--batch-count`默认1（默认8条×1批=8轮）。报告/诊断新增`batch_count`，burst报告`pass_interval_seconds=null`。alpha.2的同会话反复测试、仅401/403失效门禁、结束确认不删保险库不变。仅离线Tk/CLI测试验证，未做实机live。
+> **当前版本状态（0.5.0-alpha.4，2026-12-31）**：将有限总轮数上限从20提高到**200**，同时保持**每批最多20条**的burst安全边界。`steady`轮数、burst批次数范围均为1–200，burst每批条数仍为1–20；总轮数=每批条数×批次数且≤200（例如每批10条×20批=200轮）。默认值不变：steady 1轮/25秒；burst每批8条×1批=8轮/批后65秒。**200是可选上限，不是建议一次跑满，也不代表安全配额**；每批≥9条的原历史失败边界警告、批后冷却<60秒警告和每批最多20条均保留。alpha.3的按模式禁用控件、只读总轮数乘法公式、完整批次（无尾批）、CLI拒绝模式不适用flag、仅HTTP401/403失效门禁、同会话复测、429有界等待、显式DPAPI保险库与测试工作台均不变。仍无无限模式、无并发；仅离线测试验证，未用真实账号验证更大批量或新上限。
+>
+> **历史版本状态（0.5.0-alpha.3，2026-12-31）**：修正alpha.2的burst参数模型与界面误导。顶部预演设置现在**按发送模式启用/禁用输入**：`steady`只可编辑“轮数”和“轮间冷却”，每批条数、批次数、批后冷却禁用；`burst`只可编辑**每批条数、批次数、批后冷却**，“轮数”和“轮间冷却”禁用。burst的**总轮数不再是输入**，只读显示`总轮数 = 每批条数 × 批次数`（乘积上限20；每批1–20、批次数1–20），每次恰好发送完整批次，不存在不足一批的尾批。确认框显示乘法公式/总轮数，每批≥9条或批后冷却<60秒有风险警告。CLI同步：burst只用`--batch-size × --batch-count`并推导总pass数，`--passes`/`--pass-interval`仅steady；显式传入不适用于当前模式的flag退出2；`--batch-count`默认1（默认8条×1批=8轮）。报告/诊断新增`batch_count`，burst报告`pass_interval_seconds=null`。alpha.2的同会话反复测试、仅401/403失效门禁、结束确认不删保险库不变。仅离线Tk/CLI测试验证，未做实机live。
 >
 > **历史版本状态（0.5.0-alpha.2，2026-12-31）**：针对“四个单向推进页面”的反馈，**抓取会话保持一次性系统准备，测试阶段改为可循环工作台**。顶部指示变为`1 获取会话 → 2 预演设置 ⇄ 3 发送 / 结果`。一次抓取后token与签名块留在内存，结果页主操作改为**“继续用当前会话测试”**：保留同一token/keyblock、上次设置及已发起测试次数，返回预演可改奖励、轮数、`steady`/`burst`、批量、批后冷却与轮间冷却后再次发送，**每次仍弹确认，过程中不重新抓取、不重新登录、不额外探活**。取消、空奖励、普通失败、429耗尽、发送异常都不会消耗token或清除会话；只有服务器对最后请求明确返回**HTTP401/403**才在结果页标为“token已失效”并阻止返回预演，引导清除会话后重新抓取。真正结束会话需点**“结束并清除会话”**并确认；该操作只清内存token与签名材料，不删除已显式保存的DPAPI保险库。关闭窗口仍清除内存会话；重新登录仍会使旧token失效。此版仅GUI流程/提示/诊断计数改动，不改变抓包、发送协议、默认429/连发策略或保险库格式；新增/更新测试为离线Tk流程，尚未用真实账号实机验证。
 >
@@ -38,16 +40,16 @@
   - 仅从 `User-Agent` 含 `Stingray` 的请求头 `Authorization: session <UUID>` 提取 token，不落请求/响应正文，不打印原值；
   - 在启动中继监听**之前**请求一次 UAC，由提权助手完成：冻结 exe 先为自身添加一条最小 Windows 防火墙放行规则（仅当前 exe、入站 TCP 443；仅冻结包、结束保留）；`LocalMachine\Root` 临时信任本产品 CA；hosts 追加带唯一标记 `# hd2-bluecoin-case` 的一行。退出时**先移除并验证 hosts，再删 CA 信任，最后停中继**（防火墙规则不删除）；
   - 异常退出后可 `python -m hd2bluecoin cleanup` 或在 GUI 点“清理残留”恢复；下一次抓取也会先自动清理遗留 state。
-- **产品奖励链**：自动从本机 Steam 注册表/库配置定位 `helldivers2.exe`，在内存中静态解码 legacy 签名块；每种奖励类型映射到一个已知活动：超级货币（`2254107389`→`2140130854`）、奖章（`1276729503`/累计总数别名 `2398121714`→`170839374`）、申购点（`3608481516`→`1967761220`）。生成新 `uniqueId` / `objectId` / UUIDv4 `missionId` 与当前微秒 `ct`；**每轮只发送所选 mixId 的一种奖励、仅 1 条 POST**，默认 1 轮（默认奖励超级货币）；显式 `--passes 1..20` 或 GUI 选择多轮，同一 session token 顺序复用。默认 `steady` 模式轮间冷却 **25 秒**（可调；低于默认提示429风险）。`--send-mode burst` 以 `--batch-size`（默认8，1–20）连续发、每满一批以 `--batch-cooldown`（默认65秒，0–300）等待，最后一批不等；`--pass-interval` 在 burst 不生效。HTTP 429 可等待 `--rate-limit-cooldown`（默认65秒，0–300）后重试待完成轮，整次运行最多 `--max-rate-limit-retries`（默认3，0–10；0=立即停）次等待；重试预算全次运行共享。任何非429失败、非200、非 `SignatureValid`、空 rewards或网络错误仍立即停止且不重试，不并发。
-- **薄 GUI（Tkinter/ttk）**：启动只读状态检查；主动作“开始抓取会话”；armed 后引导退出并重启游戏、可请求 Steam 启动；抓取成功并确认系统恢复后自动进入不联网预演；预演页通过单选下拉框选择一种奖励 mixId，可选 **1–20 轮**，选择稳妥间隔或短间隔连发后长等待（批量、批后冷却可在界面设置）；再次明确确认才发送计划（确认框写明模式、每批大小、冷却、轮数、所选 mixId 与活动）。发送中（含单轮遇到429在冷却时）都有“停止后续轮次”，冷却等待中可立即取消；关窗也会请求停止。逐项显示轮次、HTTP / `HashStatus` / accepted / rewarded / `mixId × amount`；实时状态显示“429冷却后重试”或“已完成一批，长冷却”。固定“清理残留”与“诊断”；可保存脱敏诊断 JSON。**GUI 默认把会话 token 只保存在进程内存，不写文件、不复制到剪贴板、不进命令行；只有用户在开始页勾选“抓取成功后加密保存 token 到本地”才额外写入当前 Windows 用户的 DPAPI 加密保险库。**
+- **产品奖励链**：自动从本机 Steam 注册表/库配置定位 `helldivers2.exe`，在内存中静态解码 legacy 签名块；每种奖励类型映射到一个已知活动：超级货币（`2254107389`→`2140130854`）、奖章（`1276729503`/累计总数别名 `2398121714`→`170839374`）、申购点（`3608481516`→`1967761220`）。生成新 `uniqueId` / `objectId` / UUIDv4 `missionId` 与当前微秒 `ct`；**每轮只发送所选 mixId 的一种奖励、仅 1 条 POST**，默认 1 轮（默认奖励超级货币）；显式 `--passes 1..200` 或 GUI 选择多轮，同一 session token 顺序复用。默认 `steady` 模式轮间冷却 **25 秒**（可调；低于默认提示429风险）。`--send-mode burst` 以 `--batch-size`（默认8，1–20）为每批条数、`--batch-count`（默认1，1–200）为批次数，乘积≤200且总是发送完整批次；每满一批且后面还有轮次时以 `--batch-cooldown`（默认65秒，0–300）等待，最后一批不等；burst不接受 `--passes` / `--pass-interval`，显式传入退出2。HTTP 429 可等待 `--rate-limit-cooldown`（默认65秒，0–300）后重试待完成轮，整次运行最多 `--max-rate-limit-retries`（默认3，0–10；0=立即停）次等待；重试预算全次运行共享。任何非429失败、非200、非 `SignatureValid`、空 rewards或网络错误仍立即停止且不重试，不并发。
+- **薄 GUI（Tkinter/ttk）**：启动只读状态检查；主动作“开始抓取会话”；armed 后引导退出并重启游戏、可请求 Steam 启动；抓取成功并确认系统恢复后自动进入不联网预演；预演页通过单选下拉框选择一种奖励 mixId，`steady`可选 **1–200 轮**，`burst`可设每批条数（1–20）、批次数（1–200）与批后冷却，总轮数自动推导且≤200；再次明确确认才发送计划（确认框写明模式、每批大小/批次数、burst乘法公式与总轮数、冷却、重试上限、所选 mixId 与活动）。发送中（含单轮遇到429在冷却时）都有“停止后续轮次”，冷却等待中可立即取消；关窗也会请求停止。逐项显示轮次、HTTP / `HashStatus` / accepted / rewarded / `mixId × amount`；实时状态显示“429冷却后重试”或“已完成一批，长冷却”。固定“清理残留”与“诊断”；可保存脱敏诊断 JSON。**GUI 默认把会话 token 只保存在进程内存，不写文件、不复制到剪贴板、不进命令行；只有用户在开始页勾选“抓取成功后加密保存 token 到本地”才额外写入当前 Windows 用户的 DPAPI 加密保险库。**
 - **脱敏输出**：`capture` 只显示 token 的 SHA-256 前 8 位；`redeem` 只解析/显示 `mixId` 与 `amount`，忽略 `platformAccountId`，结果报告不含 token、Authorization、keyblock 或响应正文。
 
 **不包含 / 刻意不做：**
 
 - 不包含游戏内存读写、进程注入、修改游戏文件、反作弊绕过或驱动；抓包是网络层 TLS 中继，token 不是从进程内存取的。
 - 不发送 `/api/Operation/Mission/end` 假结算，不构造任意奖励字段；奖励由服务器按活动配置决定。
-- 没有无限循环、并发或任意活动 ID 参数。重复发送必须显式配置（CLI `--passes` / `--send-mode` 或 GUI 设置，可停止后续轮次），最多 20 轮（每轮 1 条，计划成功目标最多 20 条）。只有 HTTP 429 会按整次运行的等待预算重试待完成轮；其他错误不重试。token 默认不落盘；只有显式 opt-in 才写 DPAPI 加密保险库，且不会写入诊断导出。
-- 0.5.0-alpha.1 没有自动更新、版本检查或代码签名；`capture` 是 Windows 专用（UAC、Schannel、Windows 证书存储、hosts），冻结包目标为 Windows 10/11 x64。
+- 没有无限循环、并发或任意活动 ID 参数。重复发送必须显式配置（CLI `--passes` / `--send-mode` 或 GUI 设置，可停止后续轮次），最多 200 轮（每轮成功目标 1 条，计划成功目标最多 200 条；实际HTTP尝试可因有界429重试更多）。只有 HTTP 429 会按整次运行的等待预算重试待完成轮；其他错误不重试。token 默认不落盘；只有显式 opt-in 才写 DPAPI 加密保险库，且不会写入诊断导出。
+- 0.5.0-alpha.4 没有自动更新、版本检查或代码签名；`capture` 是 Windows 专用（UAC、Schannel、Windows 证书存储、hosts），冻结包目标为 Windows 10/11 x64。
 
 > **继续开发与维护**：模块地图、抓包清理不变量、实测边界、便携构建、验证结果与剩余路线见 [docs/HANDOFF.md](docs/HANDOFF.md)。
 
@@ -55,24 +57,22 @@
 
 ### 方式一：Windows 便携包（无需 Python/Git）
 
-当前预发布版是 **[v0.5.0-alpha.3](https://github.com/deepseekv41flash/hd2-bluecoin-case/releases/tag/v0.5.0-alpha.2)**：在0.5.0-alpha.1的429有界等待重试、`steady`/`burst`模式和显式DPAPI token保险库基础上，GUI改为**一次获取会话、同一token可反复测试**的工作台。功能候选alpha，已完成离线验证与冻结离线冒烟，**尚未对新功能做实机live**。Release Assets按需下载：
+当前预发布版是 **[v0.5.0-alpha.4](https://github.com/deepseekv41flash/hd2-bluecoin-case/releases/tag/v0.5.0-alpha.4)**：在alpha.3按模式禁用控件、burst每批条数×批次数模型的基础上，将**有限总轮数上限由20提高到200**，每批条数上限仍为20。默认值、429有界等待重试、同会话复测工作台与显式DPAPI token保险库不变。功能候选alpha，已完成离线验证与冻结离线冒烟，**尚未对新上限做实机live**。Release Assets按需下载：
 
-- `hd2-bluecoin-case-0.5.0-alpha.3-windows-x64-portable.zip`：**合并便携包（推荐）**，同时有 CLI 与 GUI；由干净源码树构建。
-- `hd2-bluecoin-case-0.5.0-alpha.3-windows-x64-cli.zip`：**CLI-only 版**，解压后只有 `hd2-bluecoin.exe`（以及共享 `_internal/`、许可/文档和 `EDITION.txt`），适合命令行/自动化。
-- `hd2-bluecoin-case-0.5.0-alpha.3-windows-x64-gui.zip`：**GUI-only 版**，解压后只有 `HD2 BlueCoin Case.exe`（以及共享 `_internal/`、许可/文档和 `EDITION.txt`），适合只用图形界面的用户。
+- `hd2-bluecoin-case-0.5.0-alpha.4-windows-x64-portable.zip`：**合并便携包（推荐）**，同时有 CLI 与 GUI；由干净源码树构建。
+- `hd2-bluecoin-case-0.5.0-alpha.4-windows-x64-cli.zip`：**CLI-only 版**，解压后只有 `hd2-bluecoin.exe`（以及共享 `_internal/`、许可/文档和 `EDITION.txt`），适合命令行/自动化。
+- `hd2-bluecoin-case-0.5.0-alpha.4-windows-x64-gui.zip`：**GUI-only 版**，解压后只有 `HD2 BlueCoin Case.exe`（以及共享 `_internal/`、许可/文档和 `EDITION.txt`），适合只用图形界面的用户。
 - `SHA256SUMS.txt`：三个 ZIP 的 SHA-256 清单；下载后请逐包核对。
 
-CLI-only 与 GUI-only 由同一份clean-tree便携目录派生：仅省去另一个exe并分别通过离线冒烟（CLI版本、默认/`burst`预演、合成UUID真实DPAPI保存/状态/删除、受保护输出；GUI Tk初始化、版本与helper外部state拒绝）。这是alpha预发布；历史版本仍可在Releases下载（如[v0.5.0-alpha.1](https://github.com/deepseekv41flash/hd2-bluecoin-case/releases/tag/v0.5.0-alpha.1)）。
+CLI-only 与 GUI-only 由同一份clean-tree便携目录派生：仅省去另一个exe并分别通过离线冒烟（CLI版本、默认/`burst`预演、合成UUID真实DPAPI保存/状态/删除、受保护输出；GUI Tk初始化、版本与helper外部state拒绝）。这是alpha预发布；历史版本仍可在Releases下载（如[v0.5.0-alpha.3](https://github.com/deepseekv41flash/hd2-bluecoin-case/releases/tag/v0.5.0-alpha.3)）。
 
 SHA-256：
 
 ```text
-3d27251736fdff8336383b08d3b67eb505471e7b35fa1ce01bbf52175bc95900  hd2-bluecoin-case-0.5.0-alpha.3-windows-x64-gui.zip
-bc15b4f08ab8002be2c11d2cdc20957ba4696197554fd58f6f96a95c74994c97  hd2-bluecoin-case-0.5.0-alpha.3-windows-x64-cli.zip
-96f1cae0954561bf21bc889acafd2b393cece653922f47a9002ce731b629ec77  hd2-bluecoin-case-0.5.0-alpha.3-windows-x64-portable.zip
+（v0.5.0-alpha.4 构建完成后填写校验值）
 ```
 
-下载后先核对：`Get-FileHash .\<下载的ZIP名> -Algorithm SHA256`。**构建未签名**，SmartScreen 或安全软件可能提示未知发布者；请只从本仓库 GitHub Releases 或你信任的本地构建获取，并核对 SHA-256。解压后目录内 `PORTABLE_README.txt` 有快速说明，`THIRD_PARTY_NOTICES.txt` 与 `licenses/` 是第三方组件声明。本版发布说明见 [docs/releases/v0.5.0-alpha.1.md](docs/releases/v0.5.0-alpha.1.md)，其中列出三个 ZIP 的完整校验值与验证范围。
+下载后先核对：`Get-FileHash .\<下载的ZIP名> -Algorithm SHA256`。**构建未签名**，SmartScreen 或安全软件可能提示未知发布者；请只从本仓库 GitHub Releases 或你信任的本地构建获取，并核对 SHA-256。解压后目录内 `PORTABLE_README.txt` 有快速说明，`THIRD_PARTY_NOTICES.txt` 与 `licenses/` 是第三方组件声明。本版发布说明见 [docs/releases/v0.5.0-alpha.4.md](docs/releases/v0.5.0-alpha.4.md)，其中列出三个 ZIP 的完整校验值与验证范围。
 
 #### 自行本地构建（开发者）
 
@@ -86,7 +86,7 @@ python tools/build_portable.py
 构建脚本依次做：版本一致性检查 → 192 项 unittest → 生成图标 → PyInstaller onedir（CLI + 窗口 GUI）→ 复制 LICENSE/说明/第三方声明 → 冻结离线冒烟（含默认/`burst`计划与合成 UUID 的真实 DPAPI 保险库往返）→ ZIP → SHA-256 → 解压后再冒烟。产物：
 
 - `dist\HD2 BlueCoin Case\`：便携目录；
-- `dist\hd2-bluecoin-case-0.5.0-alpha.1-windows-x64-portable.zip`；
+- `dist\hd2-bluecoin-case-0.5.0-alpha.4-windows-x64-portable.zip`；
 - `dist\SHA256SUMS.txt`。
 
 
@@ -97,7 +97,7 @@ python tools/build_portable.py
 3. 点击**开始抓取会话**，UAC 弹窗选择“是”。这同一次授权会为便携版当前 exe 添加最小防火墙放行规则（仅入站 TCP 443，结束后保留），并临时修改 hosts 与受信任根存储；界面持续显示阶段，并有“取消抓取并恢复网络”。正常情况下不会再弹出 Windows 防火墙询问。
 4. 界面显示**已就绪**后，按提示：若游戏在运行先完全退出 → 点“打开游戏（Steam）”（或自己从 Steam 重启）→ 登录你自己的测试账号并进入大厅/游戏等待。`打开游戏（Steam）` 与 CLI 的 `--launch-game` 使用同一 Steam URI；该分支已在 2026-12-30 的冻结 CLI/GUI 实机验证中通过（GUI 部分由自测控制器调用同一按钮处理函数，不是手工鼠标点击）。
 5. 抓到 token 的瞬间，状态卡立即显示并在本次会话期间保持提示：**“token已获取，现在可以关闭游戏，但是重新登录需要重新获取token”**。此时若不再继续游玩，可以正常退出游戏：退出会关闭游戏连接，排空通常随之提前完成；重新登录会生成新会话并使旧 token 失效，发送完成前不要重新登录。若继续留在游戏中，则恢复阶段仍会等待现有连接关闭或 **180 秒**宽限到期（到期由 TLS `close_notify` 收尾，最多约 3 分钟）。恢复完成后状态显示 hosts 已还原、临时 CA 已移除、本地中继已排空/停止，随后自动读取本机游戏 exe 生成预演。读取失败时可手动选择 `bin\helldivers2.exe`；版本布局不匹配时会明确提示尚未适配，不会发送请求。开始页的“抓取成功后加密保存 token 到本地”复选框默认不勾选；勾选后抓到 token 时额外写入当前 Windows 用户的 DPAPI 加密保险库（详见下文“可选：加密保险库、探活与复用”）。
-6. 预演页显示打码会话（长度 36 + sha8）、发送规则，以及“奖励类型（单选）”下拉框：默认“超级货币 Super Credits · mixId 2254107389 · 活动 2140130854”，也可选奖章可用余额（`1276729503`）、申购点（`3608481516`）或奖章累计总数别名（`2398121714`，与奖章余额是同一活动）。每轮只发所选奖励的一条 POST，不会同时发另外两种。设置轮数 1–20，再选择发送模式：稳妥间隔（默认，轮间冷却默认 25 秒）或短间隔连发后长等待（每批 1–20 条、默认 8；批后冷却默认 65 秒），也可调整轮间冷却。点击**确认发送（按上方轮数）**后还会弹出一个**默认“否”**的确认框；确认框写明所选 mixId/活动、每批大小、冷却与轮数；确认前不向奖励接口发请求。
+6. 预演页显示打码会话（长度 36 + sha8）、发送规则，以及“奖励类型（单选）”下拉框：默认“超级货币 Super Credits · mixId 2254107389 · 活动 2140130854”，也可选奖章可用余额（`1276729503`）、申购点（`3608481516`）或奖章累计总数别名（`2398121714`，与奖章余额是同一活动）。每轮只发所选奖励的一条 POST，不会同时发另外两种。预演页只可编辑所选模式的字段：`steady`稳妥间隔（默认，轮数1–200、轮间冷却默认25秒）；`burst`短间隔连发后长等待（每批1–20条、默认8；批次数1–200、默认1；总轮数=乘积且≤200；批后冷却默认65秒）。只读标签实时显示总轮数；禁用字段不参与发送。点击**确认发送（按上方轮数）**后还会弹出一个**默认“否”**的确认框；确认框写明所选 mixId/活动、模式、每批大小、批次数/乘法公式与总轮数、冷却、重试上限；确认前不向奖励接口发请求。
 7. 发送中状态实时显示当前阶段：429时显示“冷却N秒后重试第X轮”，每批发满后显示“长冷却N秒后继续下一轮”。发送页始终有“停止后续轮次”，冷却等待中可立即取消；请求进行中则等该条返回后停止。结果页标明“第N次测试”，逐项显示轮次、实际HTTP尝试（含429）、成功数、HTTP、HashStatus、accepted、rewarded、`mixId × amount`与最终原因。**结果页主按钮“继续用当前会话测试”**：不重新抓取、不重新加载签名块、不再次探活，token/keyblock与当前奖励/轮数/模式设置保留；修改设置后每次发送仍需明确确认。若token仍有效，429耗尽、空奖励、普通失败、取消和发送异常后都可继续；仅HTTP401/403显示“当前会话token已失效”并禁止复用，需清除会话重新抓取。**“结束并清除会话”**需确认，只清内存token与签名材料，不删除显式保存的DPAPI保险库；关闭窗口也会清除内存会话。
 8. **“清理残留”始终在底部**：清理会验证并还原 hosts、移除临时 CA、停止本地服务；清理未完成前窗口会阻止直接退出（关窗会先尝试取消并清理）。
 
@@ -205,10 +205,10 @@ python -m hd2bluecoin token delete
 2. **每轮只发送所选的那一个活动的一条 POST**，不再遍历三个活动。每个请求生成新的随机 32 位 `uniqueId` / `objectId`、UUIDv4 `missionId`，body 为 `{"uniqueId":...,"activityId32":<所选活动>,"missionId":"...","objectId":...,"gmiStr":"","participants":[]}`；奖章选择任一个奖章 mixId 都请求 `170839374`，服务器会同时返回 `1276729503`（可用奖章）与 `2398121714`（累计总数）两项，不能强制只返回其中一项。
 3. 请求用当前本机 Unix 微秒 `ct` 重新计算 `X-Signature`（legacy UA、`Key_ID: t8w6`、本机 exe 解出的 512 字节块），不重放旧签名；逐条 POST 到 `https://api.live.prod.thehelldiversgame.com/api/Operation/Mission/ActivityV2`，默认 TLS 校验、直连（忽略环境代理）、不跟随重定向。
 4. 只有 `status=200` **且** `HashStatus: SignatureValid` **且** 响应有奖励项，该轮才算成功。若收到 **HTTP 429**：只要本运行已完成的自动等待次数还小于 `--max-rate-limit-retries`（默认3），就等待 `--rate-limit-cooldown`（默认65秒）后用**新的随机字段、新的ct与签名**重试同一待完成轮；预算整次运行共享，用尽后停止原因为 `rate_limited`。`--max-rate-limit-retries 0` 即恢复遇429立即停止。等待期间可取消，取消后不再重试。其他非200、非 `SignatureValid`、空 rewards或网络错误立即停止全部后续轮次，不重试、不补发。
-5. 可直接使用默认 `steady` 稳妥模式：`--passes 1..20`（默认1）与 `--pass-interval 0..300`（默认25秒），每轮只发所选活动一条 POST，成功后等轮冷却再进入下一轮；低于默认冷却会提示429风险。或显式 `--send-mode burst`：每轮仍一条 POST，最多 `--batch-size`（默认8，1–20）轮连续发送，批内无停顿；每完成一整批且后面还有轮次时等 `--batch-cooldown`（默认65秒，0–300），最后一批发完不再等。burst 仅支持所选单一活动（CLI/GUI产品路径总是单活动）；`--pass-interval` 在 burst 被忽略。无论哪种模式并发都是0。
-6. 请求次数/重试上限：无429时计划请求数=轮数（每轮1条，最多20）；每条实际429尝试都会计入 `requests_sent`，因此发生429重试时尝试数可超过计划成功目标数。整次运行最多额外等待重试 `max_rate_limit_retries` 次（0–10），不存在无限循环。`--delay 0..30` 仍仅用于低层多请求 API 兼容，单选奖励路径不用它。
-7. 只保留 `mixId`/`amount`；实际报告的顶层保留 `reward_mix_id`，并包含 `requests_sent`（含429的实际HTTP尝试）、`requests_succeeded`、`activity_total`（计划成功目标数=passes）、`passes_requested`、`passes_completed`、`rate_limited`（是否见过429）、`rate_limit_exhausted`、`rate_limit_events`、`rate_limit_waits`（已完成的等待次数）、`rate_limit_cooldown_seconds`、`max_rate_limit_retries`、`send_mode`、`batch_size`、`batch_cooldown_seconds`、`cooldowns`（等待事件）以及逐项 `pass_index`、`attempt`。`--out` 报告含 `X-Signature`/请求字段等现场数据（无原始token），请放仓外私有目录保管。
-8. 输入在联网前校验：非法模式、burst 的批大小/批冷却、429冷却或重试次数、轮数/轮间冷却等输入错误退出2。dry-run同样校验新发送策略且不发送奖励；只有 `--saved-token` 会先做一条只读探活（见下节）。
+5. 可直接使用默认 `steady` 稳妥模式：`--passes 1..200`（默认1）与 `--pass-interval 0..300`（默认25秒），每轮只发所选活动一条 POST，成功后等轮冷却再进入下一轮；低于默认冷却会提示429风险。或显式 `--send-mode burst`：每轮仍一条 POST，`--batch-size`（默认8，1–20）为每批条数、`--batch-count`（默认1，1–200）为批次数，总轮数=乘积且必须≤200（默认8×1=8；例如10×20=200）。每个批次完整，无不足一批的尾批；批内无停顿，每完成一整批且后面还有轮次时等 `--batch-cooldown`（默认65秒，0–300），最后一批发完不再等。burst仅支持所选单一活动（CLI/GUI产品路径总是单活动）；`--passes`/`--pass-interval`用于burst会被拒绝退出2。无论哪种模式并发都是0。
+6. 请求次数/重试上限：无429时计划请求数=轮数（每轮1条，最多200）；每条实际429尝试都会计入 `requests_sent`，因此发生429重试时尝试数可超过计划成功目标数。整次运行最多额外等待重试 `max_rate_limit_retries` 次（0–10），不存在无限循环。`--delay 0..30` 仍仅用于低层多请求 API 兼容，单选奖励路径不用它。
+7. 只保留 `mixId`/`amount`；实际报告的顶层保留 `reward_mix_id`，并包含 `requests_sent`（含429的实际HTTP尝试）、`requests_succeeded`、`activity_total`（计划成功目标数=passes）、`passes_requested`、`passes_completed`、`rate_limited`（是否见过429）、`rate_limit_exhausted`、`rate_limit_events`、`rate_limit_waits`（已完成的等待次数）、`rate_limit_cooldown_seconds`、`max_rate_limit_retries`、`send_mode`、`batch_size`、`batch_count`、`batch_cooldown_seconds`、`pass_interval_seconds`（burst为`null`）、`cooldowns`（等待事件）以及逐项 `pass_index`、`attempt`。`--out` 报告含 `X-Signature`/请求字段等现场数据（无原始token），请放仓外私有目录保管。
+8. 输入在联网前校验：非法模式、burst 的每批条数（1–20）/批次数（1–200）/乘积（≤200）/批冷却、429冷却或重试次数、steady轮数（1–200）/轮间冷却，以及模式不适用flag等输入错误退出2。dry-run同样校验新发送策略且不发送奖励；只有 `--saved-token` 会先做一条只读探活（见下节）。
 
 
 成功退出码 0 且 `result: ok=True`；HTTP/业务/网络不满足退出 1 并给出停止原因；输入错误退出 2 且未联网。`--json` 只输出机器可读 JSON。
@@ -250,17 +250,17 @@ python -m hd2bluecoin token delete
 | `token status [--json]` / `token delete` | 查看保险库非秘密元数据（存在/可识别/sha8/保存时间）或删除保险库文件；delete不存在时也退出0。 |
 | `redeem --token-file PATH` | 读取明文token并预演（默认不联网，不发奖励）。 |
 | `redeem --saved-token` | 从DPAPI保险库读取token；在发奖励或打印dry-run计划前先签名只读探活。仅`valid`继续；`invalid`退出1、`unknown`退出2且不发送奖励；`--json`计划会带去除秘密的`saved_token_probe`状态。与`--token-file`互斥。 |
-| `redeem ... --confirm-send` | 按计划发送；默认1轮、**每轮只发所选mixId对应的1条POST**；`--passes N` 1–20。只有HTTP429可按预算等待后重试同一待完成轮；其他失败不重试。 |
+| `redeem ... --confirm-send` | 按计划发送；默认1轮、**每轮只发所选mixId对应的1条POST**；`--passes N` 1–200（仅steady；burst总目标由乘积且≤200）。只有HTTP429可按预算等待后重试同一待完成轮；其他失败不重试。 |
 | `--mix-id MIX_ID` / `--reward-mix-id MIX_ID`（redeem） | 每轮发送的奖励类型，单选，默认`2254107389`。允许`2254107389`、`1276729503`、`2398121714`、`3608481516`；其他值退出2且不联网。 |
-| `--send-mode {steady,burst}`（redeem；GUI下拉框） | 默认`steady`。模式只启用自身参数：`steady`用`--passes`与`--pass-interval`；`burst`用`--batch-size`与`--batch-count`，总轮数自动等于乘积（≤20）。显式传不适用flag退出2。遇429都用同一有界重试预算。 |
-| `--batch-size N` / `--batch-count N` / `--batch-cooldown SEC`（redeem，仅burst） | 每批条数1–20默认8；批次数1–20默认1；每批条数×批次数≤20（默认8×1=8轮，无尾批）。批后冷却0–300默认65；每批≥9条或冷却<60秒CLI警告，GUI确认框警告。`--passes`/`--pass-interval`在burst退出2；批量参数在steady退出2。 |
+| `--send-mode {steady,burst}`（redeem；GUI下拉框） | 默认`steady`。模式只启用自身参数：`steady`用`--passes`与`--pass-interval`；`burst`用`--batch-size`与`--batch-count`，总轮数自动等于乘积（≤200；每批≤20、批次数≤200）。显式传不适用flag退出2。遇429都用同一有界重试预算。 |
+| `--batch-size N` / `--batch-count N` / `--batch-cooldown SEC`（redeem，仅burst） | 每批条数1–20默认8；批次数1–200默认1；每批条数×批次数≤200（默认8×1=8轮；如10×20=200轮；无尾批）。批后冷却0–300默认65；每批≥9条或冷却<60秒CLI警告，GUI确认框警告。`--passes`/`--pass-interval`在burst退出2；批量参数在steady退出2。 |
 | `--pass-interval SEC`（redeem，仅steady） | steady每轮成功后的轮间冷却0–300秒默认25，低于默认提示风险；burst不接受该参数。 |
 | `--rate-limit-cooldown SEC` / `--max-rate-limit-retries N`（redeem） | HTTP429后等待冷却（0–300秒，默认65）再重试待完成轮；整次运行最多等待重试N次（0–10，默认3），N=0即遇429立即停止。等待中可取消；其他非429错误绝不重试。GUI使用同一默认65秒/3次，不提供单独修改控件。 |
 | `redeem ... --out PATH` | 仅在confirm后写报告（含`X-Signature`等现场数据，按私有日志保管）。实际尝试次数含429，可超过计划成功目标。 |
 | `--exe PATH` / `--keyblock-file PATH` | 覆盖本地legacy块来源；自动Steam定位失败时使用。`token probe`/`redeem --saved-token`同样需要本机签名块。 |
 | `--ua TEXT` / `--key-id ID` | 高级覆盖；默认是历史验证过的legacy UA与`t8w6`；非默认组合需匹配同一套keyblock，本仓不保证可用。 |
 | `--timeout SEC` / `--delay SEC`（redeem） | 单HTTP超时默认20s（≤120）。`--delay` 0–30s仅用于低层多请求`redeem`/`activities` API的轮内间隔；单选奖励每轮只有1条请求，不受它影响。 |
-| `--passes N`（redeem） | 顺序轮数1–20，默认1；复用同一token，每轮只发同一个所选奖励活动的一条请求，重新生成随机字段并重新签名；实际HTTP尝试数可因429重试超过N。 |
+| `--passes N`（redeem，仅steady） | 顺序轮数1–200，默认1；复用同一token，每轮只发同一个所选奖励活动的一条请求，重新生成随机字段并重新签名；实际HTTP尝试数可因429重试超过N。 |
 
 **自动取块边界**：默认针对本机安装的 build 47662 布局（`.rdata` 中与历史 `t8w6` 配对的槽），只在本机内存解码，不写块文件、不读进程。游戏更新导致 RVA 布局变化时会报不映射；GUI 会把它翻译为“当前游戏版本尚未适配”，不要假定旧布局在新 build 上有效，也不要把别人的块放进本仓。
 
@@ -292,6 +292,6 @@ python -m hd2bluecoin token delete
 - **只有测试号**：无论选择哪种奖励（单个活动或显式多轮），奖励请求都可能被风控/封禁/回收；作者不承担账号或数据后果。
 - **不提交真实材料**：真实 token、生产 keyblock、原始抓包/账号 ID、私有日志都不在本仓。提交前可运行 [`tools/check_hygiene.py`](tools/check_hygiene.py)，它支持 `--secrets` 读取仓外 denylist，但只是启发式护栏。误提交处置见 [SECURITY.md](SECURITY.md)。
 - **便携包与第三方组件**：便携包包含 Python 运行时、Tcl/Tk、cryptography/cffi/bcrypt 等编译组件与 PyInstaller 启动器；对应许可原文在包内 `THIRD_PARTY_NOTICES.txt` 与 `licenses/`。GPLv3 下对外分发衍生二进制时须同时履行对应源码提供等义务；不要打包游戏 exe、真实 keyblock 或他人闭源工具。
-- **未签名/预发布**：当前GitHub预发布版为v0.5.0-alpha.1（HTTP429有界等待重试、稳妥/`burst`短间隔连发长等待、显式DPAPI加密token保险库与只读探活复用）；新路径仅离线与冻结离线冒烟验证，尚未用真实账号做产品级live。历史v0.4.0-alpha.2、v0.4.0-alpha.1与v0.3.0-rc.2保留可下载。均未做代码签名、也没有更新提示或自动更新；只从本仓库GitHub Releases或可信本地构建获取并用SHA-256核对，是当前唯一的分发校验手段。
+- **未签名/预发布**：当前GitHub预发布版为v0.5.0-alpha.4（有限总轮数上限200、每批仍≤20；继承按模式禁用控件、同会话复测、HTTP429有界等待、DPAPI加密保险库与只读探活复用）。新上限仅离线与冻结离线冒烟验证，尚未用真实账号做产品级live。历史v0.5.0-alpha.3、v0.5.0-alpha.2、v0.5.0-alpha.1、v0.4.0-alpha.2、v0.4.0-alpha.1与v0.3.0-rc.2保留可下载。均未做代码签名、也没有更新提示或自动更新；只从本仓库GitHub Releases或可信本地构建获取并用SHA-256核对，是当前唯一的分发校验手段。
 
 本仓是 **GPL-3.0-only**（见 [LICENSE](LICENSE)）。它把作者 MIT 研究仓 [`hd2-signature-lab`](https://github.com/deepseekv41flash/hd2-signature-lab) 中的签名/取块思路改写为独立产品实现，并在本仓以 GPLv3 发布；上游研究仓保持 MIT 和其研究边界不变。GPL 允许收费，也要求分发衍生软件时履行源码提供等义务，不是反商业限制或技术防护。离线测试、冻结冒烟与历史实机结果见 [docs/evidence.md](docs/evidence.md)。

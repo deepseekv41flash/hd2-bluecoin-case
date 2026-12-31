@@ -6,11 +6,31 @@
 >
 > **前基线提交**：`fb54720b100205a5702f3a04366d382d1b8b3fd0`（`0.2.0-rc.1`）；rc.2 的代码/构建提交为 `59748bf96fab28d057d405543112ea091442d043`，最终文档提交以 `git log` 为准；下方 rc.1/0.2.0 记录保留为已验证基线
 >
-> **当前版本与形态**：`0.5.0-alpha.3`（alpha.2同会话反复测试工作台之上：GUI/CLI按发送模式禁用/拒绝不适用参数，burst只用每批条数×批次数并自动推导总轮数≤20、完整批次，报告含batch_count；继承429/连发/DPAPI保险库）。源码测试**192项通过**；前版alpha.2及更早保留历史。未对新参数交互、新发送策略、线上探活或保险库复用做产品级实机live；未签名无自动更新。
+> **当前版本与形态**：`0.5.0-alpha.4`（将有限总轮数上限由20提高到200，每批条数上限保持20；steady轮数1–200，burst每批1–20条×批次数1–200且乘积≤200，默认值/警告/完整批次不变；继承alpha.3按模式禁用控件、同会话复测、429有界等待与显式DPAPI保险库）。源码测试**192项通过**；前版alpha.3及更早保留历史。未对新上限、更大批量或新发送策略做实机live；未签名无自动更新。
 
 这份文档给下一会话或下一位维护者直接接手用。聊天记录不是前提；先读本文，再按需查 [README](../README.md)、[SECURITY](../SECURITY.md)、[evidence](evidence.md)、[CHANGELOG](../CHANGELOG.md) 和源码。
 
-## 0.5.0-alpha.3 最新交接（2026-12-31，优先阅读）
+## 0.5.0-alpha.4 最新交接（2026-12-31，优先阅读）
+
+> 本段优先于历史。用户质疑20轮上限对burst理论可发送量过低；决定将有限总轮数上限提高到**200**，每批条数上限保持**20**，并同步GUI、CLI、测试、文档与构建发布。未改为无限模式。
+
+### 实现
+
+- **client.py**：`MAX_PASSES=200`（原20）；新增`MAX_BATCH_SIZE=20`。`validate_send_policy`在burst用`MAX_BATCH_SIZE`校验`batch_size`，用`MAX_PASSES`校验`batch_count`及`batch_size*batch_count<=MAX_PASSES`；steady只校验passes≤200。默认值、请求签名/排序、完整批次、429有界等待、报告字段均未变。
+- **gui_model.py**：`parse_mode_send_plan`的steady轮数1–200；burst每批条数1–20（错误文案同）、批次数1–200、批后冷却0–300、乘积≤200，超限抛错含“不能超过 200 轮”；禁用字段仍忽略。`parse_send_plan`轮数范围/错误动态取`MAX_PASSES`。
+- **gui.py**：`steady`轮数标签/Spinbox上限200；`burst`每批标签/Spinbox为`MAX_BATCH_SIZE=20`，批次数标签/Spinbox为`MAX_PASSES=200`；说明动态显示“最多200轮，每批最多20条”；只读派生总轮数超限警告用`MAX_PASSES`（“超过 200 轮上限”）。alpha.3的按模式disabled/normal切换、安全trace、乘法公式、确认框/警告、自动复测/失效门禁均未改。
+- **cli.py**：帮助动态取两个常量：`--passes`1..200、`--batch-size`1..20、`--batch-count`1..200、乘积≤200；参数解析/模式不适用flag拒绝沿用原有`validate_send_policy`与`parse_mode_send_plan`路径。版本升至`0.5.0-alpha.4`。
+
+### 验证边界
+
+- 离线：`python -X utf8 -W error -m py_compile hd2bluecoin/*.py tests/*.py`通过；`python -X utf8 -m unittest discover -s tests -q` **192项通过**（约15秒）。测试边界更新：steady 200与burst 10×20=200合法；passes/count201、batch_size21、乘积3×71、9×23、19×11拒绝；原9×3=27现合法且无警告；并直接断言真实Tk Spinbox `to` 范围（passes/batch_count=200、batch_size=20）与`redeem --help`动态文本（含`up to 200 passes`及1..200/1..20/<=200）。所有旧20上限断言仅保留在历史文档/旧版本记录。
+- 未改测试数量（仍192），无真实账号、冻结GUI手工或线上测试；200为新允许上限，不代表推荐一次跑满或服务器允许200次连续成功，单批≥9风险警告与默认冷却/重试预算不变。
+
+### 构建与发布记录
+
+- **待 clean-tree 构建与 GitHub 发布后回填实际 commit/BUILD_INFO/哈希/大小/CI/release id**。
+
+## 0.5.0-alpha.3 交接（2026-12-31，历史）
 
 > 本段优先于历史。用户要求：按模式禁用不适用控件；burst基础参数改为每批条数×批次数，总轮数=乘积不是基础输入。
 

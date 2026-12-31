@@ -20,7 +20,7 @@ from .capture import CaptureError, CaptureEvent, capture_home
 from .constants import API_HOST
 from .hostsfile import active_api_mappings, decode_hosts, system_hosts_path
 from .keyblock import KeyblockError, extract_legacy_keyblock, find_game_exe
-from .client import MAX_PASSES, DEFAULT_BATCH_SIZE, DEFAULT_BATCH_COUNT, DEFAULT_BATCH_COOLDOWN_SECONDS
+from .client import MAX_PASSES, MAX_BATCH_SIZE, DEFAULT_BATCH_SIZE, DEFAULT_BATCH_COUNT, DEFAULT_BATCH_COOLDOWN_SECONDS
 
 CAPTURE_CA_SUBJECT = "HD2 BlueCoin Case Local Capture CA"
 CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
@@ -281,9 +281,9 @@ def parse_mode_send_plan(
     try:
         batch_size = int(str(batch_size_text).strip())
     except (TypeError, ValueError) as exc:
-        raise ValueError(f"每批条数必须是 1 到 {MAX_PASSES} 的整数。") from exc
-    if not (1 <= batch_size <= MAX_PASSES):
-        raise ValueError(f"每批条数必须是 1 到 {MAX_PASSES} 的整数。")
+        raise ValueError(f"每批条数必须是 1 到 {MAX_BATCH_SIZE} 的整数。") from exc
+    if not (1 <= batch_size <= MAX_BATCH_SIZE):
+        raise ValueError(f"每批条数必须是 1 到 {MAX_BATCH_SIZE} 的整数。")
     try:
         batch_count = int(str(batch_count_text).strip())
     except (TypeError, ValueError) as exc:

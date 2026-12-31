@@ -201,7 +201,7 @@ class CliTests(unittest.TestCase):
             ([*self.base, "--delay", "-1"], "delay must be"),
             ([*self.base, "--timeout", "0"], "timeout must be"),
             ([*self.base, "--passes", "0"], "passes must be"),
-            ([*self.base, "--passes", "21"], "passes must be"),
+            ([*self.base, "--passes", "201"], "passes must be"),
             ([*self.base, "--pass-interval", "-1"], "pass interval must be"),
             ([*self.base, "--pass-interval", "301"], "pass interval must be"),
             ([*self.base, "--send-mode", "burst", "--batch-size", "0"], "batch_size must be"),
@@ -428,6 +428,14 @@ class CliTests(unittest.TestCase):
         self.assertNotIn(TOKEN, out)
 
     def test_cli_mode_specific_parameters_and_product_limit(self) -> None:
+        # Help text is derived from the same limits as validation, including the description prose.
+        help_out = io.StringIO()
+        with contextlib.redirect_stdout(help_out), self.assertRaises(SystemExit) as exited:
+            cli.main(["redeem", "--help"])
+        self.assertEqual(exited.exception.code, 0)
+        help_text = help_out.getvalue()
+        for needle in ("up to 200 passes", "(1..200,", "(1..20,", "<= 200"):
+            self.assertIn(needle, help_text)
         # Default burst: 8 per batch x 1 batch = 8 total; no pass/interval base input.
         with mock.patch.object(cli, "redeem_passes", side_effect=AssertionError("network attempted")):
             rc, out, err = self.run_cli([*self.base, "--send-mode", "burst", "--json"])
@@ -441,11 +449,19 @@ class CliTests(unittest.TestCase):
             rc, out, err = self.run_cli([*self.base, "--send-mode", "burst", "--batch-size", "4", "--batch-count", "5", "--json"])
         self.assertEqual(rc, 0, err)
         self.assertEqual(json.loads(out)["passes_requested"], 20)
+        with mock.patch.object(cli, "redeem_passes", side_effect=AssertionError("network attempted")):
+            rc, out, err = self.run_cli([*self.base, "--send-mode", "burst", "--batch-size", "10", "--batch-count", "20", "--json"])
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(json.loads(out)["passes_requested"], 200)
+        with mock.patch.object(cli, "redeem_passes", side_effect=AssertionError("network attempted")):
+            rc, out, err = self.run_cli([*self.base, "--passes", "200", "--pass-interval", "0", "--json"])
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(json.loads(out)["passes_requested"], 200)
         bad = [
             (["--send-mode", "burst", "--batch-count", "0"], "batch_count must be"),
-            (["--send-mode", "burst", "--batch-count", "21"], "batch_count must be"),
-            (["--send-mode", "burst", "--batch-size", "3", "--batch-count", "7"], "must not exceed 20"),
-            (["--send-mode", "burst", "--batch-size", "20", "--batch-count", "2"], "must not exceed 20"),
+            (["--send-mode", "burst", "--batch-count", "201"], "batch_count must be"),
+            (["--send-mode", "burst", "--batch-size", "3", "--batch-count", "71"], "must not exceed 200"),
+            (["--send-mode", "burst", "--batch-size", "19", "--batch-count", "11"], "must not exceed 200"),
             (["--send-mode", "burst", "--passes", "5"], "--passes is steady-only"),
             (["--send-mode", "burst", "--pass-interval", "7"], "--pass-interval is steady-only"),
             (["--send-mode", "steady", "--batch-size", "2"], "--batch-size is burst-only"),

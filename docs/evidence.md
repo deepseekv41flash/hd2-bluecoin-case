@@ -591,3 +591,23 @@
 - **构建/CI**：commit`fda3f52d0b6285b23e0b83afcff6dbf9e72e6ec5`；BUILD_INFO version0.5.0-alpha.3、source_tree_dirty=no、UTC2026-12-31T05:14:04.347658+00:00、Python3.13.9/PyInstaller6.16.0、unsigned、live_validated=no。构建内192 tests OK；CI run`52906912604`success（实现提交3d22e7c run52906779025亦success）。
 - **资产**：portable 980 entries、17,613,271 bytes、SHA-256`96f1cae0954561bf21bc889acafd2b393cece653922f47a9002ce731b629ec77`；CLI-only 980 entries、15,265,297 bytes、SHA-256`bc15b4f08ab8002be2c11d2cdc20957ba4696197554fd58f6f96a95c74994c97`；GUI-only 980 entries、15,462,360 bytes、SHA-256`3d27251736fdff8336383b08d3b67eb505471e7b35fa1ce01bbf52175bc95900`。同一已验证便携目录派生，分包未重编译，各自解压smoke通过；冻结CLI新burst计划与合成UUID DPAPI保存→状态→删除通过，GUI仅初始化smoke。manifest359 bytes SHA-256`03c3ea527c71df0e1eebb5a9f90c3497b55315776c72f037fea1eb5213f05167`，本地sha256sum -c OK。
 - **发布/API**：已发布GitHub pre-release `v0.5.0-alpha.3`（release id `504941028`，draft=false/prerelease=true，publishedAt `2026-12-31T05:17:01Z`，target/tag ref `5c19e34e8570d98bf99c187e4a07c767ae57a1bc`，https://github.com/deepseekv41flash/hd2-bluecoin-case/releases/tag/v0.5.0-alpha.3 ）。四资产均uploaded且服务端digest/大小匹配：portable id976110797、17,613,271 bytes；CLI id976116146、15,265,297；GUI id976116692、15,462,360；manifest id976110535、359。发布说明提交CI run`52907113601`success。新参数/控件交互未实机live。
+
+## 16. 0.5.0-alpha.4：有限总轮数上限20→200、每批上限保持20（2026-12-31，离线）
+
+### 16.1 反馈与变更
+
+- 用户质疑20轮总上限对burst模式过低：burst可按每批条数×批次数发送。决定将**有限总轮数上限提高到200**，同时保持**每批条数上限20**；200是可选有限上限，不是默认值、推荐一次跑满或安全配额，仍无无限模式/并发。
+- 策略：`client.MAX_PASSES=200`（原20），新增独立`MAX_BATCH_SIZE=20`。`validate_send_policy`对burst用`MAX_BATCH_SIZE`校验`batch_size`、用`MAX_PASSES`校验`batch_count`与乘积≤200；steady轮数≤200。默认值、完整批次无尾批、请求构造/签名、429有界等待与报告字段均不变。
+- GUI：`steady`轮数标签/Spinbox上限200；`burst`每批条数标签/Spinbox上限20，批次数Spinbox上限200；说明动态写“最多200轮，每批最多20条”，只读总轮数超限警告“超过 200 轮上限”。按模式禁用/启用控件、派生公式、确认框、警告、同会话复测与失效门禁沿用alpha.3。
+- CLI/模型：`parse_mode_send_plan`中steady轮数1–200；burst每批1–20、批次数1–200、批后冷却0–300、乘积≤200，超限报错含200；禁用字段仍忽略。`parse_send_plan`动态使用`MAX_PASSES`；argparse帮助动态列出`--passes`1..200、`--batch-size`1..20、`--batch-count`1..200、乘积≤200；越界/超限在联网前退出2。版本升至`0.5.0-alpha.4`。
+- 未改：抓包、同会话复测、仅HTTP401/403失效、429默认65秒/最多3次等待（CLI 0–10可调）、DPAPI保险库/探活、默认steady 1轮/25秒与burst 8×1=8轮/批后65秒；每批≥9条历史失败边界警告与批后冷却<60秒警告保留。
+
+### 16.2 离线验证与边界
+
+- `python -X utf8 -W error -m py_compile hd2bluecoin/*.py tests/*.py`通过；`python -X utf8 -m unittest discover -s tests -q`：**192 tests in 13.032s, OK**（含新增真实Spinbox范围与动态帮助断言后的最终预提交全量运行；此前同数测试运行14.927s亦通过）。`python -X utf8 tools/check_hygiene.py --repo .`通过（提交前55个已跟踪文件，加入本版发布说明后复跑仍通过）；`git diff --check`无输出。
+- 测试数仍192（修改旧上限边界断言，无新增测试计数）：接受steady 200与burst 10×20=200、1×200；拒绝passes201、batch_count201、batch_size21/非整数与布尔；拒绝乘积3×71、9×23、19×11并核对错误文案含200；原9×3=27现合法且GUI派生无警告。覆盖client策略、gui_model、CLI退出/警告及动态redeem帮助文本（含`up to 200 passes`/`1..200`/`1..20`/`<= 200`），并直接断言真实Tk Spinbox点击上限（passes/batch_count=200、batch_size=20）与GUI流程。
+- **边界**：仅离线mock/Tk验证；未用真实账号或冻结GUI验证新上限/更大批量，未发送200轮，也未测试服务端限流阈值、200轮连续运行、429耗尽或长期恢复。新上限不改变已观察到的单批第10条约429边界；警告不是安全保证。
+
+### 16.3 冻结构建与发布
+
+- **待 clean-tree 构建与 GitHub 发布后回填实际 commit、BUILD_INFO、资产哈希/大小/清单与 CI/release 信息**。

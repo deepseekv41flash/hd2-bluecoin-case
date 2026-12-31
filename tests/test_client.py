@@ -771,11 +771,11 @@ class RepeatedRedeemTests(unittest.TestCase):
                 self.assertEqual(opener.calls, [])
 
     def test_send_policy_batch_count_and_product_are_bounded(self) -> None:
-        for batch_size, batch_count in ((4, 5), (8, 1), (1, 20)):
+        for batch_size, batch_count in ((4, 5), (8, 1), (1, 200), (10, 20)):
             client.validate_send_policy(
                 send_mode="burst", batch_size=batch_size, batch_count=batch_count, batch_cooldown=65.0,
             )
-        for batch_size, batch_count in ((3, 7), (9, 3), (20, 2), (8, 0), (8, 21), (8, True), (8, 1.5)):
+        for batch_size, batch_count in ((3, 71), (9, 23), (19, 11), (21, 1), (8, 0), (8, 201), (8, True), (8, 1.5)):
             with self.subTest(batch_size=batch_size, batch_count=batch_count):
                 with self.assertRaises(client.ClientError):
                     client.validate_send_policy(
@@ -783,7 +783,7 @@ class RepeatedRedeemTests(unittest.TestCase):
                     )
 
     def test_redeem_passes_invalid_options_never_call_opener(self) -> None:
-        cases = [dict(passes=0), dict(passes=21), dict(passes=True), dict(passes=1.5),
+        cases = [dict(passes=0), dict(passes=201), dict(passes=True), dict(passes=1.5),
                  dict(pass_interval=-0.1), dict(pass_interval=301), dict(pass_interval=True)]
         for override in cases:
             with self.subTest(keys=override):

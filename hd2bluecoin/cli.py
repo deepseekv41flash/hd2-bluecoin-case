@@ -22,6 +22,7 @@ from .client import (
     LEGACY_KEY_ID,
     LEGACY_UA,
     MAX_PASSES,
+    MAX_BATCH_SIZE,
     ClientError,
     activity_for_reward_mix,
     read_session_token,
@@ -57,7 +58,7 @@ def build_parser() -> argparse.ArgumentParser:
         description=(
             "Sequential passes using the same captured session token. Each pass sends exactly ONE signed POST "
             "for the activity selected by --mix-id; it does not send the other reward types. --passes requests "
-            "up to 20 passes. HTTP 429 waits and retries the pending pass a bounded number of times; other failures stop. "
+            f"up to {MAX_PASSES} passes. HTTP 429 waits and retries the pending pass a bounded number of times; other failures stop. "
             "steady mode spaces passes; burst mode sends small batches then a measured long cooldown. No concurrency, no Mission/end."
         ),
     )
@@ -88,8 +89,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--confirm-send", action="store_true", help="actually send the explicitly requested passes")
     p.add_argument("--send-mode", choices=("steady", "burst"), default="steady", help="steady: one pass spaced by pass-interval; burst: short consecutive batches followed by a long measured cooldown")
-    p.add_argument("--batch-size", type=int, default=None, help="burst-only passes per batch (1..20, default 8, below observed 9-success boundary)")
-    p.add_argument("--batch-count", type=int, default=None, help="burst-only number of full batches (1..20, default 1); total rounds = batch-size x batch-count <= 20")
+    p.add_argument("--batch-size", type=int, default=None, help=f"burst-only passes per batch (1..{MAX_BATCH_SIZE}, default 8, below observed 9-success boundary)")
+    p.add_argument("--batch-count", type=int, default=None, help=f"burst-only number of full batches (1..{MAX_PASSES}, default 1); total rounds = batch-size x batch-count <= {MAX_PASSES}")
     p.add_argument("--batch-cooldown", type=float, default=None, help="burst-only seconds after each full batch before the next (default 65)")
     p.add_argument("--rate-limit-cooldown", type=float, default=DEFAULT_RATE_LIMIT_COOLDOWN_SECONDS, help="seconds to wait after HTTP 429 before retrying the pending pass (default 65)")
     p.add_argument("--max-rate-limit-retries", type=int, default=DEFAULT_MAX_RATE_LIMIT_RETRIES, help="bounded auto-waits after HTTP 429 per run (0..10, default 3; 0 restores immediate stop)")
