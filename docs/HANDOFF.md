@@ -35,7 +35,7 @@
 
 - **构建/CI**：干净detached worktree来自`421c52c4444627e3bf2ef3b1ffb93c21cd99fa32`；BUILD_INFO version`0.5.0-alpha.5`、source_tree_dirty=no、UTC`2026-12-31T06:07:43.284395+00:00`、Python3.13.9/PyInstaller6.16.0、unsigned、live_validated=no；构建内193 tests OK（14.982秒）。CI（`checks` run`52913327721`）success。
 - **资产/冻结smoke**：portable `9ba04949…c88f38`（17,620,049 bytes）、CLI-only `c47a9784…1f358`（15,270,075 bytes）、GUI-only `14d91657…471a52`（15,469,104 bytes），各980唯一entries；manifest359 bytes digest`89322845…c928923`，sha256sum -c全OK。构建smoke（默认/burst2×3、合成UUID真实DPAPI往返、protected-out、helper、GUI初始化）与CLI-only/GUI-only各自解压smoke通过；EDITION.txt更新alpha.5修复/继承说明和有效命令。冻结GUI仅初始化，未在冻结exe内驱动预演页面；修复由真实Tk源码测试与截图验证。
-- **发布**：待创建GitHub pre-release并上载四资产；发布后回填release id、服务端digest/大小、tag/target与文档CI。
+- **已发布并核对（2026-12-31T06:14:08Z）**：GitHub pre-release `v0.5.0-alpha.5`（release id504982960，draft=false/prerelease=true，target/tag ref`c74b9130af8941507e0411324ae93f4dcb757314`，https://github.com/deepseekv41flash/hd2-bluecoin-case/releases/tag/v0.5.0-alpha.5 ）。四资产state=uploaded且服务端digest/大小与本地、README和发布说明一致：portable id976318777、17,620,049 bytes；CLI-only id976322550、15,270,075；GUI-only id976328739、15,469,104；manifest id976318432、359 bytes。构建源421c52c（run52913327721success）；构建记录/发布说明c74b913的run52913580468及tag push run52914241955success。归档来自clean tree`421c52c`，后续文档提交不改ZIP；包内预发布文案时点见evidence §17.4。修复在源码Tk/截图中验证；冻结GUI只做初始化，未在真实抓包冻结GUI手工live。
 
 ## 0.5.0-alpha.4 交接（2026-12-31，历史）
 
