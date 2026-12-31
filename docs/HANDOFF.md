@@ -30,7 +30,9 @@
 
 ### 构建与发布记录
 
-- HANDOFF_BUILD_PENDING_ALPHA2
+- **构建/CI完成**：clean-tree commit`b6d73b3`（BUILD_INFO dirty=no、UTC2026-12-31T04:06:09.837524Z、Python3.13.9/PyInstaller6.16.0、unsigned、live_validated=no），构建内189 tests OK；CI run`52898589549`success。冻结smoke只验证CLI默认/burst+DPAPI合成UUID、非法输入/保护路径/helper、GUI初始化，不验证新复测GUI点击；新流程仅源码Tk测试。
+- **暂存资产**：portable`6c2f3c51…be6a5`（17,605,111 bytes）；CLI-only`11088370…18f68`（15,260,184）；GUI-only`52287de0…91a86`（15,455,521），各980 entries。manifest359 bytes digest`00c90568…b72a`，sha256sum -c通过。资产暂存工作区外私有目录；测试先遇旧RelayDrain时序偶发一次，隔离及构建内置全量均过。
+- **发布/API核对**：待发布后补记（或若失败如实更新）；新路径仍未实机live。
 
 ## 0.5.0-alpha.1 交接（2026-12-30，历史）
 

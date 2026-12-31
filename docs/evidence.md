@@ -565,4 +565,8 @@
 
 ### 14.4 冻结构建与发布
 
-BUILD_PENDING_ALPHA2
+- 干净detached worktree来自功能/文档提交`b6d73b3c993681dd2ce7d9fa38c2d2e9848191d6`；`python -X utf8 tools/build_portable.py`退出0。Build内置unittest **189项OK**；`BUILD_INFO` version0.5.0-alpha.2、source_tree_dirty=no、built_utc2026-12-31T04:06:09.837524+00:00、Python3.13.9/PyInstaller6.16.0、unsigned、live_validated=no。功能提交GitHub Actions checks run`52898589549`success。
+- **合并portable**：980 entries、17,605,111 bytes、SHA-256 `6c2f3c51bc3e81c9ba10a515d779cf59937588172df9ef6df0248f90df3be6a5`；冻结/解压smoke通过版本、默认/burst dry-run字段、非法输入退出2、protected-out、helper拒绝外部state、GUI Tk初始化ready、合成UUID真实DPAPI保存→status→删除。**GUI初始化smoke不点击新复测按钮**；复测工作流仅由源码Tk测试验证。
+- **发布分包（同已验证便携目录派生，未重编译，各自解压smoke通过）**：GUI-only 980 entries、15,455,521 bytes、SHA-256 `52287de002b3b624480ec1441719c0aed3e73e8713054af7db051dd8a7291a86`；CLI-only 980 entries、15,260,184 bytes、SHA-256 `1108837005fdf8362f8351c16c2c6625fdde07458fe612aea365cbd566418f68`。私有暂存脚本从同一目录派生并写清单，三包sha256sum -c OK；`SHA256SUMS.txt`359 bytes、SHA-256 `00c90568d0463329667be1453a8213a193dea9231c958363e30a063fa4c5b72a`。
+- 测试过程：源码全量首次运行遇旧`RelayDrainTests.test_stop_grace_keeps_accepted_tunnel_until_peer_closes` Windows时序断言偶发失败，隔离/改动组通过，随后全量189项OK；clean-tree构建内置全量再次OK。该旧问题未改代理或测试。
+- **发布/API核对**：RELEASE_API_PENDING_ALPHA2

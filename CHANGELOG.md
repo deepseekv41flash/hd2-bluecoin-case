@@ -24,7 +24,9 @@
 
 ### Build/release status
 
-- build/release pending (fill after clean build)
+- **冻结构建（clean tree）**：`tools/build_portable.py`从干净detached worktree commit `b6d73b3c993681dd2ce7d9fa38c2d2e9848191d6`构建退出0，构建内置189项unittest OK。`BUILD_INFO.txt`：version0.5.0-alpha.2、source_tree_dirty=no、built_utc `2026-12-31T04:06:09.837524+00:00`、Python3.13.9/PyInstaller6.16.0、unsigned、live_validated=no。合并portable `6c2f3c51bc3e81c9ba10a515d779cf59937588172df9ef6df0248f90df3be6a5`（17,605,111 bytes，980 entries）；CLI-only `1108837005fdf8362f8351c16c2c6625fdde07458fe612aea365cbd566418f68`（15,260,184 bytes，980 entries）；GUI-only `52287de002b3b624480ec1441719c0aed3e73e8713054af7db051dd8a7291a86`（15,455,521 bytes，980 entries）。
+- **冻结smoke**：母包/解压ZIP的版本0.5.0-alpha.2、默认单奖励与burst计划、非法输入、受保护`--out`、helper外部state拒绝、GUI初始化和合成UUID真实DPAPI保存→status→删除均通过；分包各自解压smoke通过（CLI默认/burst/DPAPI；GUI Tk初始化ready）。冻结GUI只验证初始化，不验证本轮新增的反复测试点击流程；该流程由源码Tk FakeBackend测试覆盖。测试先遇旧`RelayDrainTests`已知Windows时序偶发一次，隔离通过、全量重跑189项OK，干净树构建内置全测再次OK；未改旧代理/测试。
+- **CI与发布**：提交`b6d73b3`的checks run `52898589549` success。`SHA256SUMS.txt` 359 bytes，SHA-256 `00c90568d0463329667be1453a8213a193dea9231c958363e30a063fa4c5b72a`；三包暂存`sha256sum -c`通过。GitHub prerelease发布/API核对结果随后追加至docs/evidence.md §14.4；新GUI复测流程未实机live。
 
 ## 0.5.0-alpha.1 — 2026-12-30
 
