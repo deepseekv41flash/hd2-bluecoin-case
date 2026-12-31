@@ -357,8 +357,8 @@ def _smoke_cli_redeem(cli: Path, workdir: Path, token_file: Path, block_file: Pa
         fail("frozen CLI dry-run leaked token or keyblock bytes")
     # Exercise the new bounded-retry/burst policy in a network-free plan.
     rc, out, err = run_command([cli, "redeem", "--token-file", token_file,
-                                "--keyblock-file", block_file, "--passes", "5",
-                                "--send-mode", "burst", "--batch-size", "2",
+                                "--keyblock-file", block_file, "--send-mode", "burst",
+                                "--batch-size", "2", "--batch-count", "3",
                                 "--batch-cooldown", "60", "--json"], cwd=workdir, timeout=60)
     if rc != 0:
         fail(f"frozen CLI burst dry-run failed (rc={rc}): {err.strip()[-500:]}")
@@ -367,10 +367,10 @@ def _smoke_cli_redeem(cli: Path, workdir: Path, token_file: Path, block_file: Pa
     except Exception as exc:
         fail(f"frozen CLI burst dry-run output is not JSON: {exc}")
     expected = {"mode": "dry-run", "reward_mix_id": 2254107389, "activities": [2140130854],
-                "passes_requested": 5, "send_mode": "burst", "batch_size": 2,
-                "batch_cooldown_seconds": 60.0, "pass_interval_seconds": 25.0,
+                "passes_requested": 6, "send_mode": "burst", "batch_size": 2, "batch_count": 3,
+                "batch_cooldown_seconds": 60.0, "pass_interval_seconds": None,
                 "rate_limit_cooldown_seconds": 65.0, "max_rate_limit_retries": 3,
-                "max_requests": 5, "max_http_attempts_without_429": 8, "keyblock_bytes": 512}
+                "max_requests": 6, "max_http_attempts_without_429": 9, "keyblock_bytes": 512}
     for key, value in expected.items():
         if burst.get(key) != value:
             fail(f"frozen CLI burst dry-run field {key} was {burst.get(key)!r}, expected {value!r}")
