@@ -208,6 +208,15 @@ class ErrorTranslationTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     gm.parse_send_plan(str(passes_text), str(interval_text))
 
+    def test_send_error_guidance_points_to_retest_without_recapture(self) -> None:
+        title, detail = gm.explain_send_error(RuntimeError("synthetic"))
+        self.assertIn("发送过程意外中止", title)
+        self.assertIn("没有自动再次请求", detail)
+        self.assertIn("返回预演", detail)
+        self.assertIn("无需重新抓取", detail)
+        self.assertIn("重新抓取", detail)
+        self.assertNotIn("保存脱敏诊断后重新开始抓取", detail)
+
     def test_parse_mode_send_plan_steady_burst_labels_and_validation(self) -> None:
         from hd2bluecoin import gui
         steady_label = dict(gui.SEND_MODE_OPTIONS)["steady"]

@@ -1,11 +1,12 @@
 """Thin Tkinter/ttk single-window GUI for hd2-bluecoin-case.
 
-The GUI is intentionally a coordinator over the existing CLI core: capture
-(with progress + cooperative cancel), in-memory dry-run preview, one explicit
-confirmation before a single redeem pass, per-activity results, always-visible
-cleanup and a sanitized diagnostics export.  The session token is never
-displayed or logged; it is written to disk only when the user explicitly opts
-into the per-user Windows DPAPI-encrypted local vault.
+The GUI is a coordinator over the existing CLI core.  Session acquisition is
+the one-time setup (capture with progress + cooperative cancel).  The test
+workbench (preview -> explicit confirmation -> sending -> results) is a loop:
+one in-memory token/keyblock can run several planned tests with different
+rewards/modes until the user ends the session or the server invalidates the
+token.  The token is never displayed or logged; it is written to disk only
+when the user explicitly opts into the per-user Windows DPAPI local vault.
 """
 
 from __future__ import annotations
@@ -51,7 +52,8 @@ COLORS = {
     "danger": "#b91c1c",
     "border": "#d1d5db",
 }
-STEPS = ("1  抓取会话", "2  预演", "3  确认发送", "4  结果")
+STEPS = ("1  获取会话", "2  预演设置", "3  发送 / 结果")
+STEP_SEPARATORS = ("  →  ", "  ⇄  ")
 REWARD_OPTIONS = (
     (SUPER_CREDITS_MIX_ID, "超级货币 Super Credits · mixId 2254107389 · 活动 2140130854"),
     (MEDALS_AVAILABLE_MIX_ID, "奖章余额 Medals · mixId 1276729503 · 活动 170839374"),
@@ -124,6 +126,7 @@ class BlueCoinApp:
         self.keyblock: bytes | None = None
         self.exe_path: str | None = None
         self.report: dict | None = None
+        self.session_runs = 0
         self.passes_var = tk.StringVar(master=root, value="1")
         self.pass_interval_var = tk.StringVar(
             master=root, value=f"{DEFAULT_PASS_INTERVAL_SECONDS:g}"
@@ -244,7 +247,11 @@ class BlueCoinApp:
             label.pack(side="left")
             self.step_labels.append(label)
             if index < len(STEPS) - 1:
-                tk.Label(steps, text="  →  ", font=(FONT, 10), fg="#9ca3af", bg=COLORS["bg"]).pack(side="left")
+                tk.Label(steps, text=STEP_SEPARATORS[index], font=(FONT, 10), fg="#9ca3af", bg=COLORS["bg"]).pack(side="left")
+        tk.Label(
+            steps, text="  同一会话可返回预演反复测试", font=(FONT, 9),
+            fg=COLORS["muted"], bg=COLORS["bg"],
+        ).pack(side="left")
         card = tk.Frame(
             outer, bg=COLORS["card"], highlightbackground=COLORS["border"], highlightthickness=1,
         )
@@ -363,6 +370,17 @@ class BlueCoinApp:
             if self.token_close_hint.winfo_manager():
                 self.token_close_hint.pack_forget()
 
+    def _report_invalidates_session(self, report: dict | None = None) -> bool:
+        """Return True only when the server explicitly rejected the token."""
+        report = report if report is not None else self.report
+        if not isinstance(report, dict):
+            return False
+        items = [item for item in (report.get("activities") or []) if isinstance(item, dict) and not item.get("_placeholder")]
+        if not items:
+            return False
+        last = items[-1]
+        return last.get("status") in (401, 403)
+
     def _render_status(self) -> None:
         phase = self.phase
         if phase == "start":
@@ -387,11 +405,18 @@ class BlueCoinApp:
                 COLORS["success"],
             )
         elif phase == "preview":
-            self._set_status(
-                "预演已就绪（尚未发送任何请求）",
-                "hosts 已还原、临时 CA 已移除、本地中继已停止。请核对下方内容，再确认是否发送。",
-                COLORS["success"],
-            )
+            if self.session_runs:
+                self._set_status(
+                    f"同一会话可继续测试（已发起 {self.session_runs} 次，当前计划尚未发送）",
+                    "token 仍只保留在本次进程内存中，不会因一次测试结束而失效。可修改奖励、轮数、模式或冷却后再次明确确认；不要重新登录，重新登录会使旧 token 失效并需重新抓取。只有点“结束并清除会话”才会丢弃内存会话。",
+                    COLORS["success"],
+                )
+            else:
+                self._set_status(
+                    "预演已就绪（尚未发送任何请求）",
+                    "hosts 已还原、临时 CA 已移除、本地中继已停止。请核对下方内容，再确认是否发送。",
+                    COLORS["success"],
+                )
         elif phase == "sending":
             passes = self.send_passes_requested or 1
             mix_id = self.send_reward_mix_id
@@ -426,6 +451,12 @@ class BlueCoinApp:
                     f"完成 {completed}/{requested} 轮，实际HTTP尝试 {sent} 条（含429），成功 {succeeded} 条。{recovered}逐项结果见下方。",
                     COLORS["success"],
                 )
+            elif self._report_invalidates_session(report):
+                self._set_status(
+                    "已停止：当前会话 token 已失效（HTTP 401/403）",
+                    f"完成 {completed}/{requested} 轮；实际HTTP尝试 {sent} 条（含429），成功 {succeeded} 条。该 token 已不能继续复用；请清除会话并重新抓取（通常需要重新登录以取得新会话）。",
+                    COLORS["danger"],
+                )
             else:
                 recovered = f"期间HTTP429共 {report.get('rate_limit_events', 0)} 次，完成自动等待重试 {report.get('rate_limit_waits', 0)} 次。" if report.get("rate_limited") else ""
                 self._set_status(
@@ -454,10 +485,8 @@ class BlueCoinApp:
     def _step_index(self) -> int:
         if self.phase in ("previewing", "preview", "plan_error"):
             return 1
-        if self.phase == "sending":
+        if self.phase in ("sending", "result", "send_error"):
             return 2
-        if self.phase in ("result", "send_error"):
-            return 3
         return 0
 
     def _render_steps(self) -> None:
@@ -513,7 +542,7 @@ class BlueCoinApp:
             self._primary(row, "开始抓取会话", self._start_capture, state=("disabled" if self.busy else "normal"))
             if token_store.vault_metadata().get("exists"):
                 self._secondary(row, "复用已保存 token（先探活）", self._reuse_saved_token, left=10, state=("disabled" if self.busy else "normal"))
-        self._add("流程：抓取会话或复用已保存 token → 探活 → 预演 → 选一种奖励 → 明确确认 → 保留 429 安全保护地发送。", size=12, bold=True, pady=(2, 10))
+        self._add("流程：获取会话一次 → 测试工作台（预演设置 ⇄ 确认发送 / 结果）。同一有效 token 可反复调整奖励、轮数、模式并再次测试，无需每次重新抓取；结束会话、重新登录或 token 失效后才需重新获取。", size=12, bold=True, pady=(2, 10), wraplength=880)
         card, inner = self._card()
         card.pack(fill="x", pady=(0, 8))
         self._add("开始前", size=10, bold=True, fg=COLORS["accent"], bg=COLORS["card"],
@@ -581,10 +610,13 @@ class BlueCoinApp:
                   fg=COLORS["muted"])
 
     def _build_preview(self) -> None:
-        self._add("本次预演与连续发送设置", size=14, bold=True, pady=(2, 8))
+        self._add("同一会话的测试设置（可反复调整，无需重新抓取）", size=14, bold=True, pady=(2, 8))
         card, inner = self._card()
         card.pack(fill="x", pady=(0, 8))
-        self._add(f"会话：已获取 · 长度 36 · sha8={self.token_sha8 or '—'}", size=10,
+        session_line = f"会话：已获取 · 长度 36 · sha8={self.token_sha8 or '—'}"
+        if self.session_runs:
+            session_line += f" · 本会话已发起 {self.session_runs} 次测试，token仍在内存中"
+        self._add(session_line, size=10,
                   bg=COLORS["card"], parent=inner, pady=(0, 4))
         self._add("目标：POST https://api.live.prod.thehelldiversgame.com/api/Operation/Mission/ActivityV2",
                   size=10, bg=COLORS["card"], parent=inner, pady=(0, 4))
@@ -650,9 +682,13 @@ class BlueCoinApp:
         rules_card.pack(fill="x", pady=(0, 8))
         self._add(rules, size=10, bg=COLORS["card"], parent=rules_inner, pady=(0, 0))
         row = self._button_row()
-        self._primary(row, "确认发送（按上方轮数）", self._confirm_and_send)
-        self._secondary(row, "不发送，结束并清除会话", self._reset_to_start, left=10)
-        self._add("点击后还会弹出一次确认；确认前不会联网。发送中可停止后续轮次。", size=9, fg=COLORS["muted"], pady=(2, 0))
+        send_label = "确认再次发送（按上方设置）" if self.session_runs else "确认发送（按上方轮数）"
+        self._primary(row, send_label, self._confirm_and_send)
+        self._secondary(row, "结束并清除会话", self._request_end_session, left=10)
+        self._add(
+            "每次新计划都会再次弹出确认；确认前不会联网。token 不会因一次测试成功、失败或429而消耗；只要没有重新登录，就可留在同一会话继续调整并测试。点“结束并清除会话”才会丢弃内存token与签名材料（已显式保存的加密保险库不会自动删除）。",
+            size=9, fg=COLORS["muted"], pady=(2, 0), wraplength=880,
+        )
 
     def _build_sending(self) -> None:
         passes = self.send_passes_requested or 1
@@ -691,6 +727,7 @@ class BlueCoinApp:
         succeeded = report.get("requests_succeeded")
         if succeeded is None:
             succeeded = sum(1 for item in (report.get("activities") or []) if isinstance(item, dict) and item.get("rewarded"))
+        run_prefix = f"第 {self.session_runs} 次测试 · " if self.session_runs else ""
         if report.get("cancelled"):
             heading = f"已停止：完成 {completed}/{requested} 轮 · HTTP 尝试 {sent} 条（含429）· 成功 {succeeded} 条"
         elif report.get("ok"):
@@ -699,7 +736,7 @@ class BlueCoinApp:
         else:
             recovered = f" · 期间429共 {report.get('rate_limit_events', 0)} 次" if report.get("rate_limited") else ""
             heading = f"已停止：完成 {completed}/{requested} 轮 · HTTP 尝试 {sent} 条（含429）· 成功 {succeeded} 条{recovered}"
-        self._add(heading, size=13, bold=True, pady=(2, 8))
+        self._add(run_prefix + heading, size=13, bold=True, pady=(2, 8))
         rows = [item for item in (report.get("activities") or []) if isinstance(item, dict)]
         frame = tk.Frame(self.body, bg=COLORS["bg"])
         frame.pack(fill="x", pady=(0, 10))
@@ -757,12 +794,25 @@ class BlueCoinApp:
             summary_color = COLORS["warning"] if report.get("cancelled") else COLORS["danger"]
         self._add(summary, size=10, fg=summary_color, pady=(0, 10))
         row = self._button_row()
-        self._primary(row, "完成", self._reset_to_start)
-        self._secondary(row, "保存脱敏诊断…", self._save_diagnostics, left=10)
-        self._add(
-            "奖励由服务器决定，不保证未来可用或可重复领取。点“完成”会清除内存中的会话与签名材料。",
-            size=9, fg=COLORS["muted"], pady=(6, 0),
-        )
+        if self._report_invalidates_session(report):
+            self._primary(row, "已失效：清除会话并返回开始", self._reset_to_start)
+            self._secondary(row, "保存脱敏诊断…", self._save_diagnostics, left=10)
+            self._add(
+                "服务器返回 HTTP 401/403：当前 token 已失效，不能继续用同一会话发送；重新登录取得的新会话需要重新抓取。可先保存脱敏诊断，再清除会话返回开始。已显式保存的加密保险库不会自动删除。",
+                size=9, fg=COLORS["muted"], pady=(6, 0), wraplength=880,
+            )
+        elif self.token is not None and self.keyblock is not None:
+            self._primary(row, "继续用当前会话测试", self._return_to_preview)
+            self._secondary(row, "保存脱敏诊断…", self._save_diagnostics, left=10)
+            self._secondary(row, "结束并清除会话", self._request_end_session, left=10)
+            self._add(
+                "本次结果不会消耗或吊销 token：只要测试期间没有重新登录，可返回预演修改奖励、轮数、模式或冷却后再次发送（每次仍会明确确认）。返回不会重新抓取、重新登录或联网探活。奖励由服务器决定；只有“结束并清除会话”才会丢弃内存中的 token 与签名材料（已显式保存的加密保险库不自动删除）。",
+                size=9, fg=COLORS["muted"], pady=(6, 0), wraplength=880,
+            )
+        else:
+            self._primary(row, "返回开始", self._reset_to_start)
+            self._secondary(row, "保存脱敏诊断…", self._save_diagnostics, left=10)
+            self._add("当前内存中没有可复用的会话；返回开始不会发送请求。", size=9, fg=COLORS["muted"], pady=(6, 0))
 
     def _build_capture_error(self) -> None:
         exc = self.capture_error
@@ -791,7 +841,7 @@ class BlueCoinApp:
     def _build_plan_error(self) -> None:
         row = self._button_row()
         self._primary(row, "选择 helldivers2.exe…", self._choose_exe)
-        self._secondary(row, "结束并清除会话", self._reset_to_start, left=10)
+        self._secondary(row, "结束并清除会话", self._request_end_session, left=10)
         self._add(
             "抓取已完成且系统已恢复：hosts 已还原、临时 CA 已移除、中继已停止。尚未发送任何奖励请求。",
             size=10, fg=COLORS["muted"], pady=(10, 0),
@@ -813,10 +863,17 @@ class BlueCoinApp:
 
     def _build_send_error(self) -> None:
         row = self._button_row()
-        self._primary(row, "返回开始", self._reset_to_start)
-        self._secondary(row, "保存脱敏诊断…", self._save_diagnostics, left=10)
-        self._add("不会自动重试。返回开始会清除内存中的会话与签名材料。", size=10,
-                  fg=COLORS["muted"], pady=(10, 0))
+        if self.token is not None and self.keyblock is not None:
+            self._primary(row, "返回预演（保留当前会话）", self._return_to_preview)
+            self._secondary(row, "保存脱敏诊断…", self._save_diagnostics, left=10)
+            self._secondary(row, "结束并清除会话", self._request_end_session, left=10)
+            self._add("发送过程异常不会自动再次请求，也不会消耗或吊销 token。可保留当前会话返回预演，核对设置后再决定是否发送；或结束并清除内存中的 token 与签名材料。已显式保存的加密保险库不自动删除。", size=10,
+                      fg=COLORS["muted"], pady=(10, 0), wraplength=880)
+        else:
+            self._primary(row, "返回开始", self._reset_to_start)
+            self._secondary(row, "保存脱敏诊断…", self._save_diagnostics, left=10)
+            self._add("不会自动重试。返回开始会清除内存中的会话与签名材料。", size=10,
+                      fg=COLORS["muted"], pady=(10, 0))
 
     # -------------------------------------------------------- worker lifecycle
     def _launch(self, kind: str, work: Callable[[int], object]) -> None:
@@ -1214,6 +1271,7 @@ class BlueCoinApp:
         self.report = None
         self.send_error = None
         self.error_view = None
+        self.session_runs += 1
         self.send_passes_requested = passes
         self.send_reward_mix_id = mix_id
         self.send_mode = mode; self.send_batch_size = plan["batch_size"]; self.send_batch_cooldown = plan["batch_cooldown"]
@@ -1224,7 +1282,7 @@ class BlueCoinApp:
         self._add_diag(
             f"[ui] user confirmed {passes} pass(es), mode={mode}, pass_interval={interval:g}s, "
             f"batch_size={plan['batch_size']}, batch_cooldown={plan['batch_cooldown']}, "
-            f"reward_mix_id={mix_id}, activity_id={activity_id}"
+            f"reward_mix_id={mix_id}, activity_id={activity_id}, session_run={self.session_runs}"
         )
         self._render()
 
@@ -1396,6 +1454,41 @@ class BlueCoinApp:
         self.send_passes_requested = None
         self.send_reward_mix_id = None
         self.send_live_title = ""; self.send_live_detail = ""
+        self.session_runs = 0
+
+    def _return_to_preview(self) -> None:
+        """Keep the in-memory token and return to the repeated-test settings page."""
+        if self.busy or self.token is None or self.keyblock is None:
+            return
+        if self._report_invalidates_session():
+            return
+        self.send_error = None
+        self.error_view = None
+        self.info_message = None
+        self.send_live_title = ""; self.send_live_detail = ""
+        self.send_cancel_event = None
+        self.phase = "preview"
+        self._add_diag(
+            f"[ui] retest requested: reusing in-memory session sha8={self.token_sha8}; "
+            f"runs_started={self.session_runs}; no capture/load/request performed"
+        )
+        self._render()
+
+    def _request_end_session(self) -> None:
+        """Explicitly end the in-memory test session; a saved encrypted vault is untouched."""
+        if self.busy:
+            return
+        if self.token is not None:
+            confirmed = messagebox.askyesno(
+                title="结束并清除会话",
+                message=("将结束当前测试会话，并从内存清除 token 与签名材料，回到开始页。\n\n"
+                         "已显式保存的 Windows DPAPI 加密保险库不会被删除；如需删除，请使用 token delete 或手动删除保险库文件。\n\n确定结束吗？"),
+                icon="warning", default="no", parent=self.root,
+            )
+            if not confirmed:
+                return
+        self._add_diag("[ui] user ended session; clearing in-memory token and signing material")
+        self._reset_to_start()
 
     def _reset_to_start(self) -> None:
         if self.busy:
@@ -1482,12 +1575,14 @@ class BlueCoinApp:
             pass
 
     def _diagnostics_snapshot(self) -> dict:
-        return gm.build_diagnostics(
+        payload = gm.build_diagnostics(
             version=__version__, status=self.system_status, phase=self.phase, events=self.events,
             report=self.report, messages=self.diag_lines, token=self.token,
             capture_outcome=self.capture_outcome, capture_error=self.capture_error,
             cleanup_error=self.cleanup_error,
         )
+        payload["session_test_runs"] = self.session_runs
+        return payload
 
     def _save_diagnostics(self) -> None:
         stamp = time.strftime("%Y%m%d-%H%M%S")

@@ -81,6 +81,7 @@ class FakeBackend:
         self.cancel_mode = False
         self.cleanup_results: list[object] = []
         self.report = sample_report()
+        self.redeem_error: BaseException | None = None
 
     def capture_session(self, **kwargs):
         self.capture_calls.append(kwargs)
@@ -120,6 +121,8 @@ class FakeBackend:
 
     def redeem_passes(self, **kwargs):
         self.redeem_calls.append(kwargs)
+        if self.redeem_error is not None:
+            raise self.redeem_error
         return self.report
 
 
@@ -418,6 +421,16 @@ class GuiFlowTests(unittest.TestCase):
         self.assertEqual([item["attempt"] for item in snapshot["report"]["activities"]], [1, 1, 2, 3, 4])
         self.assertEqual(snapshot["report"]["passes_completed"], 1)
         self.assertEqual(snapshot["report"]["reward_mix_id"], client.REQUISITION_MIX_ID)
+        self.assertEqual(snapshot["session_test_runs"], 1)
+        self.assertIn("继续用当前会话测试", widget_texts(app.body))
+        app._return_to_preview()
+        self.assertEqual(app.phase, "preview")
+        self.assertEqual(app.token, TOKEN)
+        self.assertEqual(app.keyblock, BLOCK)
+        self.assertEqual(app.session_runs, 1)
+        self.assertIn("同一会话可继续测试", app.status_title.cget("text"))
+        self.assertIn("已发起 1 次", app.status_title.cget("text"))
+        self.assertTrue(app.report["rate_limit_exhausted"])
         app._reset_to_start()
         self.assertEqual(app.passes_var.get(), "1")
         self.assertEqual(app.pass_interval_var.get(), f"{gui.DEFAULT_PASS_INTERVAL_SECONDS:g}")
@@ -765,6 +778,258 @@ class GuiFlowTests(unittest.TestCase):
         self.assertEqual(self.backend.redeem_calls, [])
         self.assertEqual(self.backend.capture_calls, [])
         self.assertEqual(self.backend.preview_calls, [])
+
+    def test_one_capture_runs_multiple_tests_with_same_session_and_different_plans(self) -> None:
+        app = self.app
+        self.assertEqual(gui.STEPS, ("1  获取会话", "2  预演设置", "3  发送 / 结果"))
+        self.assertEqual(gui.STEP_SEPARATORS, ("  →  ", "  ⇄  "))
+        self.assertEqual(len(app.step_labels), 3)
+        self.assertEqual(app.session_runs, 0)
+        app._start_capture()
+        self._pump(lambda: app.phase == "preview" and not app.busy)
+        self.assertEqual(app.step_labels[1].cget("fg"), gui.COLORS["accent"])
+        initial_texts = widget_texts(app.body)
+        self.assertIn("同一会话的测试设置（可反复调整，无需重新抓取）", initial_texts)
+        self.assertIn("确认发送（按上方轮数）", initial_texts)
+        self.assertIn("结束并清除会话", initial_texts)
+        # First test: one super-credit pass on the freshly captured session.
+        first_report = sample_report()
+        self.backend.report = first_report
+        with mock.patch.object(gui.messagebox, "askyesno", return_value=True) as ask:
+            app._confirm_and_send()
+        self._pump(lambda: app.phase == "result" and not app.busy)
+        self.assertEqual(len(self.backend.capture_calls), 1)
+        self.assertEqual(len(self.backend.preview_calls), 1)
+        self.assertEqual(len(self.backend.redeem_calls), 1)
+        self.assertEqual((app.token, app.keyblock, app.session_runs), (TOKEN, BLOCK, 1))
+        self.assertEqual(app.step_labels[2].cget("fg"), gui.COLORS["accent"])
+        result_texts = widget_texts(app.body)
+        self.assertIn("第 1 次测试 · 发送完成：1/1 轮 · HTTP 尝试 1 条（含429）· 成功 1 条", result_texts)
+        self.assertIn("继续用当前会话测试", result_texts)
+        self.assertIn("结束并清除会话", result_texts)
+        self.assertIn("保存脱敏诊断…", result_texts)
+        self.assertNotIn("完成", result_texts)
+        self.assertTrue(app.token_close_hint_visible)
+        self.assertEqual(app.token_close_hint.winfo_manager(), "pack")
+        # Return to the test settings without recapturing, reloading or clearing the session.
+        app._return_to_preview()
+        self.assertEqual(app.phase, "preview")
+        self.assertFalse(app.busy)
+        self.assertEqual((app.token, app.keyblock, app.token_sha8), (TOKEN, BLOCK, gui.token_sha8(TOKEN)))
+        self.assertEqual(app.session_runs, 1)
+        self.assertIs(app.report, first_report)
+        self.assertEqual(len(self.backend.capture_calls), 1)
+        self.assertEqual(len(self.backend.preview_calls), 1)
+        self.assertEqual(len(self.backend.redeem_calls), 1)
+        self.assertTrue(app.token_close_hint_visible)
+        self.assertEqual(app.token_close_hint.winfo_manager(), "pack")
+        self.assertEqual(app.step_labels[1].cget("fg"), gui.COLORS["accent"])
+        self.assertIn("同一会话可继续测试", app.status_title.cget("text"))
+        self.assertIn("已发起 1 次", app.status_title.cget("text"))
+        self.assertIn("不会因一次测试结束而失效", app.status_detail.cget("text"))
+        self.assertNotIn("尚未发送任何请求", app.status_title.cget("text"))
+        preview_texts = widget_texts(app.body)
+        self.assertIn("本会话已发起 1 次测试，token仍在内存中", "\n".join(preview_texts))
+        self.assertIn("确认再次发送（按上方设置）", preview_texts)
+        self.assertIn("结束并清除会话", preview_texts)
+        self.assertNotIn(TOKEN, app.status_title.cget("text") + app.status_detail.cget("text") + "\n".join(preview_texts))
+        # Edit the existing controls, then run a second, different plan on the same token/keyblock.
+        app.reward_choice_var.set(gui.REWARD_LABELS[client.REQUISITION_MIX_ID])
+        app.send_mode_var.set(dict(gui.SEND_MODE_OPTIONS)["burst"])
+        app.passes_var.set("3")
+        app.batch_size_var.set("2")
+        app.batch_cooldown_var.set("60")
+        app.pass_interval_var.set("11")
+        second_report = sample_report(client.REQUISITION_MIX_ID)
+        second_report.update({"passes_requested": 3, "passes_completed": 3, "activity_total": 3,
+                              "requests_sent": 3, "requests_succeeded": 3, "send_mode": "burst",
+                              "batch_size": 2, "batch_cooldown_seconds": 60.0})
+        self.backend.report = second_report
+        with mock.patch.object(gui.messagebox, "askyesno", return_value=True) as second_ask:
+            app._confirm_and_send()
+        self.assertEqual(second_ask.call_args.kwargs.get("default"), "no")
+        second_message = second_ask.call_args.kwargs.get("message", "")
+        self.assertIn("短间隔连发 3 轮", second_ask.call_args.kwargs.get("title", ""))
+        self.assertIn("每批最多 2 条", second_message)
+        self.assertIn("批后冷却 60 秒", second_message)
+        self._pump(lambda: app.phase == "result" and not app.busy)
+        self.assertEqual(len(self.backend.capture_calls), 1)
+        self.assertEqual(len(self.backend.preview_calls), 1)
+        self.assertEqual(len(self.backend.redeem_calls), 2)
+        first_call, second_call = self.backend.redeem_calls
+        self.assertEqual(first_call["token"], second_call["token"])
+        self.assertEqual(first_call["keyblock"], second_call["keyblock"])
+        self.assertEqual((first_call["reward_mix_id"], first_call["send_mode"], first_call["passes"]), (client.DEFAULT_REWARD_MIX_ID, "steady", 1))
+        self.assertEqual((second_call["reward_mix_id"], second_call["send_mode"], second_call["passes"]), (client.REQUISITION_MIX_ID, "burst", 3))
+        self.assertEqual((second_call["batch_size"], second_call["batch_cooldown"], second_call["pass_interval"]), (2, 60.0, 11.0))
+        self.assertEqual(app.session_runs, 2)
+        self.assertIs(app.report, second_report)
+        self.assertTrue(app.token_close_hint_visible)
+        final_texts = widget_texts(app.body)
+        self.assertIn("第 2 次测试 · 发送完成：3/3 轮 · HTTP 尝试 3 条（含429）· 成功 3 条", final_texts)
+        self.assertIn("继续用当前会话测试", final_texts)
+        self.assertIn("[ui] retest requested: reusing in-memory session sha8=" + gui.token_sha8(TOKEN), "\n".join(app.diag_lines))
+        self.assertIn("runs_started=1; no capture/load/request performed", "\n".join(app.diag_lines))
+        self.assertIn("session_run=2", "\n".join(app.diag_lines))
+        snapshot = app._diagnostics_snapshot()
+        dumped = json.dumps(snapshot, ensure_ascii=False)
+        self.assertEqual(snapshot["session_test_runs"], 2)
+        self.assertEqual(snapshot["report"]["reward_mix_id"], client.REQUISITION_MIX_ID)
+        self.assertNotIn(TOKEN, dumped)
+        self.assertNotIn("sig-secret", dumped)
+        app._reset_to_start()
+        self.assertEqual((app.token, app.keyblock, app.session_runs), (None, None, 0))
+
+    def test_send_exception_keeps_in_memory_session_and_returns_to_preview(self) -> None:
+        app = self.app
+        app._start_capture()
+        self._pump(lambda: app.phase == "preview" and not app.busy)
+        self.backend.redeem_error = RuntimeError("synthetic send boom")
+        with mock.patch.object(gui.messagebox, "askyesno", return_value=True):
+            app._confirm_and_send()
+        self._pump(lambda: app.phase == "send_error" and not app.busy)
+        self.assertEqual(app.session_runs, 1)
+        self.assertEqual((app.token, app.keyblock), (TOKEN, BLOCK))
+        self.assertIsNone(app.report)
+        self.assertIsNotNone(app.send_error)
+        self.assertTrue(app.token_close_hint_visible)
+        texts = widget_texts(app.body)
+        self.assertIn("返回预演（保留当前会话）", texts)
+        self.assertIn("结束并清除会话", texts)
+        self.assertIn("保存脱敏诊断…", texts)
+        self.assertIn("不会自动再次请求，也不会消耗或吊销 token", "\n".join(texts))
+        self.assertIn("[send] failed: RuntimeError: synthetic send boom", "\n".join(app.diag_lines))
+        self.assertNotIn(TOKEN, "\n".join(app.diag_lines))
+        app._return_to_preview()
+        self.assertEqual(app.phase, "preview")
+        self.assertEqual((app.token, app.keyblock, app.session_runs), (TOKEN, BLOCK, 1))
+        self.assertIsNone(app.send_error)
+        self.assertIsNone(app.error_view)
+        self.assertIsNone(app.report)
+        self.assertEqual(len(self.backend.capture_calls), 1)
+        self.assertEqual(len(self.backend.preview_calls), 1)
+        self.assertEqual(len(self.backend.redeem_calls), 1)
+        self.assertIn("同一会话可继续测试", app.status_title.cget("text"))
+        self.assertEqual(app.step_labels[1].cget("fg"), gui.COLORS["accent"])
+        # Now a later send can succeed on the same captured token and signing block.
+        self.backend.redeem_error = None
+        self.backend.report = sample_report()
+        with mock.patch.object(gui.messagebox, "askyesno", return_value=True):
+            app._confirm_and_send()
+        self._pump(lambda: app.phase == "result" and not app.busy)
+        self.assertEqual(app.session_runs, 2)
+        self.assertEqual(len(self.backend.redeem_calls), 2)
+        self.assertEqual(self.backend.redeem_calls[1]["token"], TOKEN)
+        self.assertEqual(len(self.backend.capture_calls), 1)
+        self.assertEqual(len(self.backend.preview_calls), 1)
+        self.assertIn("已完成", app.status_title.cget("text"))
+
+    def test_end_session_requests_confirmation_and_never_deletes_saved_vault(self) -> None:
+        app = self.app
+        app._start_capture()
+        self._pump(lambda: app.phase == "preview" and not app.busy)
+        app.vault_saved_for_session = True
+        with mock.patch.object(gui.token_store, "delete_token", side_effect=AssertionError("must not delete saved vault")) as delete, \
+             mock.patch.object(gui.messagebox, "askyesno", return_value=False) as ask:
+            app._request_end_session()
+        delete.assert_not_called()
+        ask.assert_called_once()
+        self.assertEqual(ask.call_args.kwargs.get("default"), "no")
+        self.assertIn("结束并清除会话", ask.call_args.kwargs.get("title", ""))
+        self.assertIn("DPAPI 加密保险库不会被删除", ask.call_args.kwargs.get("message", ""))
+        self.assertEqual((app.phase, app.token, app.keyblock, app.session_runs), ("preview", TOKEN, BLOCK, 0))
+        self.assertTrue(app.token_close_hint_visible)
+        # Busy UI cannot be ended underneath an active operation.
+        app.busy = True
+        with mock.patch.object(gui.messagebox, "askyesno") as busy_ask:
+            app._request_end_session()
+        busy_ask.assert_not_called()
+        self.assertEqual(app.token, TOKEN)
+        app.busy = False
+        with mock.patch.object(gui.token_store, "delete_token", side_effect=AssertionError("must not delete saved vault")) as delete2, \
+             mock.patch.object(gui.messagebox, "askyesno", return_value=True) as ask2:
+            app._request_end_session()
+        delete2.assert_not_called()
+        ask2.assert_called_once()
+        self.assertEqual(app.phase, "start")
+        self.assertIsNone(app.token)
+        self.assertIsNone(app.keyblock)
+        self.assertEqual(app.session_runs, 0)
+        self.assertFalse(app.vault_saved_for_session)
+        self.assertFalse(app.token_close_hint_visible)
+        self.assertEqual(app.passes_var.get(), "1")
+        self.assertEqual(app.reward_choice_var.get(), gui.DEFAULT_REWARD_LABEL)
+        self.assertEqual(len(self.backend.capture_calls), 1)
+        self.assertIn("[ui] user ended session; clearing in-memory token and signing material", "\n".join(app.diag_lines))
+        # With no in-memory token there is nothing to confirm.
+        with mock.patch.object(gui.messagebox, "askyesno") as idle_ask:
+            app._request_end_session()
+        idle_ask.assert_not_called()
+        self.assertEqual(app.phase, "start")
+
+    def test_invalid_token_result_blocks_retest_and_offers_clear_to_recapture(self) -> None:
+        app = self.app
+        app._start_capture()
+        self._pump(lambda: app.phase == "preview" and not app.busy)
+        rejected = sample_report()
+        rejected.update({"ok": False, "requests_succeeded": 0, "stopped_reason": "not_accepted", "passes_completed": 0})
+        rejected["activities"][0].update({"status": 401, "hash_status": None, "accepted": False, "rewarded": False, "rewards": []})
+        self.backend.report = rejected
+        with mock.patch.object(gui.messagebox, "askyesno", return_value=True):
+            app._confirm_and_send()
+        self._pump(lambda: app.phase == "result" and not app.busy)
+        self.assertTrue(app._report_invalidates_session())
+        self.assertIn("token 已失效（HTTP 401/403）", app.status_title.cget("text"))
+        self.assertIn("不能继续复用", app.status_detail.cget("text"))
+        texts = widget_texts(app.body)
+        self.assertIn("已失效：清除会话并返回开始", texts)
+        self.assertNotIn("继续用当前会话测试", texts)
+        self.assertIn("保存脱敏诊断…", texts)
+        # The GUI does not silently discard the bytes; retry is blocked until explicit clear.
+        app._return_to_preview()
+        self.assertEqual(app.phase, "result")
+        self.assertEqual(app.token, TOKEN)
+        self.assertEqual(len(self.backend.redeem_calls), 1)
+        app._reset_to_start()
+        self.assertEqual(app.phase, "start")
+        self.assertIsNone(app.token)
+        self.assertEqual(app.session_runs, 0)
+        self.assertFalse(app.token_close_hint_visible)
+
+    def test_only_server_rejected_token_status_marks_session_invalid(self) -> None:
+        app = self.app
+        for status, expected in ((401, True), (403, True), (429, False), (422, False), (404, False), (200, False), (None, False)):
+            with self.subTest(status=status):
+                report = {"activities": [{"status": 200, "rewarded": True}, {"status": status, "rewarded": False}]}
+                self.assertEqual(app._report_invalidates_session(report), expected)
+        self.assertFalse(app._report_invalidates_session({"activities": []}))
+        self.assertFalse(app._report_invalidates_session(None))
+        self.assertFalse(app._report_invalidates_session({"activities": [{"status": 200}, {"status": 401, "_placeholder": True}]}))
+        self.assertTrue(app._report_invalidates_session({"activities": ["not-a-dict", {"status": 403}]}))
+
+    def test_return_to_preview_requires_idle_session_and_keeps_state_otherwise(self) -> None:
+        app = self.app
+        app._start_capture()
+        self._pump(lambda: app.phase == "preview" and not app.busy)
+        first_report = sample_report()
+        app.report = first_report
+        app.phase = "result"
+        app.busy = True
+        app._return_to_preview()
+        self.assertEqual(app.phase, "result")
+        self.assertTrue(app.busy)
+        app.busy = False
+        original_token = app.token
+        app.token = None
+        app._return_to_preview()
+        self.assertEqual(app.phase, "result")
+        self.assertIsNone(app.token)
+        app.token = original_token
+        app._return_to_preview()
+        self.assertEqual(app.phase, "preview")
+        self.assertEqual(app.token, TOKEN)
+        self.assertIs(app.report, first_report)
+        self.assertEqual(app.session_runs, 0)
 
 
 if __name__ == "__main__":

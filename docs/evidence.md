@@ -542,3 +542,27 @@
   - `SHA256SUMS.txt`：id972597184，359 bytes，digest `sha256:da3ca0d98ae8c35f7b52c105eae3ff360af1be07f92b7460cd981acdf493f4df`。
 - **发布工具故障（仅运维侧）**：首次`gh release create`带四资产在一次工具调用内超时，所得草稿随后不可用；改为单独创建持久草稿（release id504163046）并用GitHub上传API逐个上传，服务端校验四资产后发布。上传`portable`约53s、`cli`约85s、`gui`约70s，最终均uploaded且digest匹配。未改动/重建任何已校验归档；产品/打包smoke均未失败。
 - **验证边界**：所有冻结smoke只验证离线路径与合成UUID，未执行真实抓取或线上探活/新发送策略的live；`live_validated: no`保留。历史alpha.2及其更早资产未修改。
+
+## 14. 0.5.0-alpha.2：GUI同一会话反复测试工作台（2026-12-31，离线Tk流程与冻结smoke）
+
+### 14.1 用户反馈与设计结论
+
+- 用户指出：“现在gui是四个单向推进的页面，是否不合理？一次获取token实际上可以跑多轮测试，只要在此期间不重新登录使原token失效。”结论：**系统准备与测试执行应分开**。抓取token涉及UAC/hosts/CA/游戏重登，是一次性重操作；奖励发送每轮只是消耗自己的限流预算，不会消耗/吊销token，故预演→发送→结果应可回到预演形成工作台循环。原alpha.1结果页只有“完成”并清token，强迫每次新测试重抓，确属产品交互设计不合理。本版仅改GUI流程/文案/诊断计数，未改后端协议、重试/连发策略、CLI、保险库格式或网络行为。
+- 新界面：顶部三段`1 获取会话 → 2 预演设置 ⇄ 3 发送 / 结果`，旁注“同一会话可返回预演反复测试”。生命周期：抓取/复用保险库成功一次后，token与keyblock驻留进程；结果页主操作“继续用当前会话测试”保留设置返回预演，可修改并再次确认发送；每次新发送重新生成随机字段/签名，无需重新抓取、重新登录或额外探活。仅明确确认“结束并清除会话”、关窗、清理完成或用户重新登录使token失效/服务端401/403时才需重新获取。旧下结论“保存后token可复用，但结果页强迫重抓”已修正。
+
+### 14.2 实现细节与安全边界
+
+- `gui.py`：`STEPS=("1  获取会话","2  预演设置","3  发送 / 结果")`，`STEP_SEPARATORS=("  →  ","  ⇄  ")`并追加复用说明；`_step_index`把sending/result/send_error归第3阶段。新增`session_runs`（每次用户确认启动发送加1，仅内存计数器），清理/结束后归零；诊断快照增加无秘密`session_test_runs`，diag写session_run/retest复用sha8及runs_started、无request。`_return_to_preview()`只允许非busy、token+keyblock均在且最后结果未被判失效时调用；不修改token/keyblock/表单/save_token_var/保险库，不清空report，不调用capture/load_signing_material/probe_token/redeem；设置`phase="preview"`并清瞬时错误/实时状态。返回预演时标题/状态为“同一会话可继续测试（已发起N次，当前计划尚未发送）”；首次抓取仍是“预演已就绪（尚未发送任何请求）”。会话卡显示已发起次数，按钮首次“确认发送（按上方轮数）”、复测“确认再次发送（按上方设置）”。结果页标注“第N次测试”，提供“继续用当前会话测试 / 保存脱敏诊断… / 结束并清除会话”。
+- 失败/取消/异常：只有最后非占位活动status∈{401,403}才由`_report_invalidates_session()`返回True；此时状态标题明确“已停止：当前会话 token 已失效（HTTP 401/403）”、主按钮“已失效：清除会话并返回开始”，不提供继续用同会话，`_return_to_preview()`也拒绝。token仍不会自动从内存擦除，需点击清除或关窗；429/422/404/500/网络None/200/取消/空奖励不判失效，可返回预演同会话再测。发送异常`send_error`若内存会话存在，主操作“返回预演（保留当前会话）”，并保留原因诊断；仍不自动重发。`gui_model.explain_send_error()`由“重新开始抓取”改为保留会话核对设置、怀疑失效再重抓，同时提醒已发过请求不要立即再次发送。
+- 结束保护：`_request_end_session()`在busy时直接返回；有token时用`messagebox.askyesno(default="no", icon="warning")`确认。取消不改状态；确认后`_reset_to_start()`清token/keyblock/表单/关闭提示和计数。该路径**不调用`token_store.delete_token`**，已显式保存的DPAPI加密保险库保持原样，仍由`token delete`或手动删除。关闭窗口照旧走`_destroy_window()→_clear_secrets()`；清理完成也清内存。DPAPI保护/探活unknown语义/旧token被重新登录取代的边界未变。
+
+### 14.3 离线验证
+
+- `python -X utf8 -m unittest discover -s tests -q`：**Ran 189 tests，OK**（alpha.1为182，新增7：tests/test_gui_flow.py 6、tests/test_gui_model.py 1）；compileall、hygiene、git diff --check通过。未使用真实账号、真实token或线上接口，Tk用FakeBackend/mock对话框。
+- 新增GUI核心测试：一次真实Tk捕获经FakeBackend后第一次单奖励steady成功；结果文本第1次、显示继续/保存/结束且没有旧“完成”；调用返回预演后断言token/keyblock/sha8/表单/关闭提示保留、capture_calls仍1、preview_calls仍1、redeem_calls仍1（无任何重抓/重载/额外网络）、report保留、session_runs1、状态为同一会话可继续、按钮“确认再次发送”；随后将奖励改成申购点、模式burst、3轮/批2/60秒/轮间11秒，确认框写明新计划，第二次发送仍用同一token/keyblock，capture/preview计数不变、redeem2、结果第2次、诊断session_test_runs2且无token/签名秘密。
+- 其余新增/更新：429重试耗尽结果仍提供继续并返回预演保留会话；发送异常经真实worker出错后保留会话返回预演，再发第二次可成功且无重抓；结束确认拒绝保留状态、busy拒绝、接受清内存，patch delete_token断言从未调用且vault_saved_for_session复位；401结果标题/按钮禁止复用、返回被拒绝、手动清除回start；401/403为失效，429/422/404/200/None/占位不失效；返回方法busy/无token时无效；explain_send_error引导更新；所有189项通过。
+- 源码审查修正：发送错误旧提示“重新开始抓取”已改；预览状态区分首次未发送与已发起N次后返回，避免假称未发送；保留report供诊断但在下次发送清空，仅保持最近一次报告与次数，不宣称完整历史持久化。
+
+### 14.4 冻结构建与发布
+
+BUILD_PENDING_ALPHA2

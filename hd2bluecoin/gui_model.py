@@ -242,7 +242,7 @@ def explain_preview_error(exc: BaseException) -> tuple[str, str]:
 def explain_send_error(exc: BaseException) -> tuple[str, str]:
     return (
         "发送过程意外中止",
-        "本工具没有自动重试。请检查网络与游戏登录状态；若已经发出过请求，不要立即再次发送。可保存脱敏诊断后重新开始抓取。",
+        "本工具没有自动再次请求。请检查网络与连接状态；若已经发出过请求，不要立即再次发送。可保存脱敏诊断；若 token 尚未被服务器明确拒绝，可保留当前会话返回预演，核对设置后再决定是否发送，无需重新抓取。若怀疑登录已失效，请结束会话后重新抓取。",
     )
 
 

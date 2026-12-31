@@ -4,10 +4,12 @@
 
 0.2.0 起，产品有两种形态：
 
-- **Windows x64 便携包（onedir ZIP，无需安装 Python/Git）**：图形界面 `HD2 BlueCoin Case.exe` + 命令行 `hd2-bluecoin.exe` 共用 `_internal/`。当前预发布版为 **[v0.5.0-alpha.1](https://github.com/deepseekv41flash/hd2-bluecoin-case/releases/tag/v0.5.0-alpha.1)**（HTTP 429 有界等待重试 + 稳妥/小批连发长冷却两种发送模式 + 显式选择的 Windows DPAPI token 保险库、只读探活与复用；功能候选 alpha，新发送策略与保险库尚未做真实奖励 live）；附带合并便携包，以及可单独下载的 CLI-only / GUI-only 压缩包与 `SHA256SUMS.txt`。历史 **[v0.4.0-alpha.2](https://github.com/deepseekv41flash/hd2-bluecoin-case/releases/tag/v0.4.0-alpha.2)**、**[v0.4.0-alpha.1](https://github.com/deepseekv41flash/hd2-bluecoin-case/releases/tag/v0.4.0-alpha.1)** 与 **[v0.3.0-rc.2](https://github.com/deepseekv41flash/hd2-bluecoin-case/releases/tag/v0.3.0-rc.2)** 保留可下载。由 [`tools/build_portable.py`](tools/build_portable.py) 构建；**未做 Authenticode 签名**。
+- **Windows x64 便携包（onedir ZIP，无需安装 Python/Git）**：图形界面 `HD2 BlueCoin Case.exe` + 命令行 `hd2-bluecoin.exe` 共用 `_internal/`。当前预发布版为 **[v0.5.0-alpha.2](https://github.com/deepseekv41flash/hd2-bluecoin-case/releases/tag/v0.5.0-alpha.2)**（0.5.0-alpha.1的429有界重试、连发长冷却、显式DPAPI token保险库，加上**GUI同一会话反复测试工作台**：一次获取token后可换奖励/轮数/模式多次发送，无需每次重新抓取；功能候选alpha，尚未对新功能做实机live）；附带合并便携包及CLI-only/GUI-only ZIP与`SHA256SUMS.txt`。历史**[v0.5.0-alpha.1](https://github.com/deepseekv41flash/hd2-bluecoin-case/releases/tag/v0.5.0-alpha.1)**、**[v0.4.0-alpha.2](https://github.com/deepseekv41flash/hd2-bluecoin-case/releases/tag/v0.4.0-alpha.2)**等保留可下载。由[`tools/build_portable.py`](tools/build_portable.py)构建；**未做Authenticode签名**。
 - **源码 / pip 安装**：`python -m hd2bluecoin ...` 保留给自动化、高级用户与测试；也可 `python -m hd2bluecoin.gui` 或安装后的 `hd2-bluecoin-gui`。
 
-> **当前版本状态（0.5.0-alpha.1，2026-12-30）**：在单选奖励与关闭游戏提示基础上，新增三项**可选/可控**能力。① **HTTP 429 不再一律即停**：默认 `steady`（稳妥间隔）保持每轮成功后等 25 秒；收到 429 后等待默认 **65 秒**，再对**同一待完成轮**重试，整次运行最多 **3 次等待**（`--max-rate-limit-retries 0` 可恢复遇429即停）。只有 429 走此路径；非200、空 rewards、非 `SignatureValid`、网络错误仍立即停止且不重试。每次重试都重新生成随机字段并重新签名。② **`burst` 短间隔连发后长等待**：每批默认最多 **8 轮**无批内停顿连续发送，每批发满后冷却默认 **65 秒**（最后一批后不再等），上限仍 20 轮；默认值取自单账号实测失败边界 9 条/完整恢复约 58–60 秒，留出余量但**不是安全配额**。③ **显式选择的本机加密 token 保险库**：默认仍只在内存；GUI 需勾选“抓取成功后加密保存 token 到本地”，CLI 用 `capture --save-token` 或 `token save --token-file ...`。Windows DPAPI 当前用户加密，文件位于 `%LOCALAPPDATA%\HD2BlueCoinCase\session_vault.dat`（测试可用 `HD2_BLUECOIN_VAULT_FILE` 覆盖），无明文 token。GUI 有保险库时显示“复用已保存 token（先探活）”，CLI 用 `redeem --saved-token`；发送任何奖励前先发一条签名只读 GET `/api/FriendsV2/FriendCode`，仅 HTTP 200 判 `valid`，401/403 判 `invalid`，429/网络/其他意外状态均为 `unknown` 且不当作失效。`valid` 才进预演/继续；`invalid` 或 `unknown` 都不发奖励（CLI 分别退出1/2）。`token status|probe|delete` 管理保险库。以上为**离线逻辑与 DPAPI 本机往返验证**；新发送策略、探活与保险库复用尚未用真实账号/冻结包做 live，详见下文验证与边界。历史 alpha.2 的关闭游戏提示（`token已获取，现在可以关闭游戏，但是重新登录需要重新获取token`）与单奖励选择保留不变。
+> **当前版本状态（0.5.0-alpha.2，2026-12-31）**：针对“四个单向推进页面”的反馈，**抓取会话保持一次性系统准备，测试阶段改为可循环工作台**。顶部指示变为`1 获取会话 → 2 预演设置 ⇄ 3 发送 / 结果`。一次抓取后token与签名块留在内存，结果页主操作改为**“继续用当前会话测试”**：保留同一token/keyblock、上次设置及已发起测试次数，返回预演可改奖励、轮数、`steady`/`burst`、批量、批后冷却与轮间冷却后再次发送，**每次仍弹确认，过程中不重新抓取、不重新登录、不额外探活**。取消、空奖励、普通失败、429耗尽、发送异常都不会消耗token或清除会话；只有服务器对最后请求明确返回**HTTP401/403**才在结果页标为“token已失效”并阻止返回预演，引导清除会话后重新抓取。真正结束会话需点**“结束并清除会话”**并确认；该操作只清内存token与签名材料，不删除已显式保存的DPAPI保险库。关闭窗口仍清除内存会话；重新登录仍会使旧token失效。此版仅GUI流程/提示/诊断计数改动，不改变抓包、发送协议、默认429/连发策略或保险库格式；新增/更新测试为离线Tk流程，尚未用真实账号实机验证。
+>
+> **历史版本状态（0.5.0-alpha.1，2026-12-30）**：在单选奖励与关闭游戏提示基础上，新增三项**可选/可控**能力。① **HTTP 429 不再一律即停**：默认 `steady`（稳妥间隔）保持每轮成功后等 25 秒；收到 429 后等待默认 **65 秒**，再对**同一待完成轮**重试，整次运行最多 **3 次等待**（`--max-rate-limit-retries 0` 可恢复遇429即停）。只有 429 走此路径；非200、空 rewards、非 `SignatureValid`、网络错误仍立即停止且不重试。每次重试都重新生成随机字段并重新签名。② **`burst` 短间隔连发后长等待**：每批默认最多 **8 轮**无批内停顿连续发送，每批发满后冷却默认 **65 秒**（最后一批后不再等），上限仍 20 轮；默认值取自单账号实测失败边界 9 条/完整恢复约 58–60 秒，留出余量但**不是安全配额**。③ **显式选择的本机加密 token 保险库**：默认仍只在内存；GUI 需勾选“抓取成功后加密保存 token 到本地”，CLI 用 `capture --save-token` 或 `token save --token-file ...`。Windows DPAPI 当前用户加密，文件位于 `%LOCALAPPDATA%\HD2BlueCoinCase\session_vault.dat`（测试可用 `HD2_BLUECOIN_VAULT_FILE` 覆盖），无明文 token。GUI 有保险库时显示“复用已保存 token（先探活）”，CLI 用 `redeem --saved-token`；发送任何奖励前先发一条签名只读 GET `/api/FriendsV2/FriendCode`，仅 HTTP 200 判 `valid`，401/403 判 `invalid`，429/网络/其他意外状态均为 `unknown` 且不当作失效。`valid` 才进预演/继续；`invalid` 或 `unknown` 都不发奖励（CLI 分别退出1/2）。`token status|probe|delete` 管理保险库。以上为**离线逻辑与 DPAPI 本机往返验证**；新发送策略、探活与保险库复用尚未用真实账号/冻结包做 live，详见下文验证与边界。历史 alpha.2 的关闭游戏提示（`token已获取，现在可以关闭游戏，但是重新登录需要重新获取token`）与单奖励选择保留不变。
 >
 > **历史版本状态（0.4.0-alpha.2，2026-12-30）**：继承 alpha.1 的每轮单选奖励 mixId，并新增抓取提示。提示依据：研究实测关闭游戏不吊销 token，新的登录会话才使旧 token 失效；抓到后可正常退出游戏，但发送完成前不要重新登录，重新登录后需重新抓取。alpha.2 当时默认仍为遇429即停。
 >
@@ -51,21 +53,19 @@
 
 ### 方式一：Windows 便携包（无需 Python/Git）
 
-当前预发布版是 **[v0.5.0-alpha.1](https://github.com/deepseekv41flash/hd2-bluecoin-case/releases/tag/v0.5.0-alpha.1)**：在单奖励发送与关闭游戏提示基础上，加入 429 有界等待重试、稳妥间隔 / `burst` 短间隔连发后长等待两种模式，以及显式 opt-in 的 Windows DPAPI 加密 token 保险库、只读探活与复用。功能候选 alpha，已完成离线验证与冻结离线冒烟，**尚未对新发送策略、探活与保险库做实机 live**。在 Release 的 Assets 中按需要下载：
+当前预发布版是 **[v0.5.0-alpha.2](https://github.com/deepseekv41flash/hd2-bluecoin-case/releases/tag/v0.5.0-alpha.2)**：在0.5.0-alpha.1的429有界等待重试、`steady`/`burst`模式和显式DPAPI token保险库基础上，GUI改为**一次获取会话、同一token可反复测试**的工作台。功能候选alpha，已完成离线验证与冻结离线冒烟，**尚未对新功能做实机live**。Release Assets按需下载：
 
-- `hd2-bluecoin-case-0.5.0-alpha.1-windows-x64-portable.zip`：**合并便携包（推荐）**，同时有 CLI 与 GUI；由干净源码树构建。
-- `hd2-bluecoin-case-0.5.0-alpha.1-windows-x64-cli.zip`：**CLI-only 版**，解压后只有 `hd2-bluecoin.exe`（以及共享 `_internal/`、许可/文档和 `EDITION.txt`），适合命令行/自动化。
-- `hd2-bluecoin-case-0.5.0-alpha.1-windows-x64-gui.zip`：**GUI-only 版**，解压后只有 `HD2 BlueCoin Case.exe`（以及共享 `_internal/`、许可/文档和 `EDITION.txt`），适合只用图形界面的用户。
+- `hd2-bluecoin-case-0.5.0-alpha.2-windows-x64-portable.zip`：**合并便携包（推荐）**，同时有 CLI 与 GUI；由干净源码树构建。
+- `hd2-bluecoin-case-0.5.0-alpha.2-windows-x64-cli.zip`：**CLI-only 版**，解压后只有 `hd2-bluecoin.exe`（以及共享 `_internal/`、许可/文档和 `EDITION.txt`），适合命令行/自动化。
+- `hd2-bluecoin-case-0.5.0-alpha.2-windows-x64-gui.zip`：**GUI-only 版**，解压后只有 `HD2 BlueCoin Case.exe`（以及共享 `_internal/`、许可/文档和 `EDITION.txt`），适合只用图形界面的用户。
 - `SHA256SUMS.txt`：三个 ZIP 的 SHA-256 清单；下载后请逐包核对。
 
-CLI-only 与 GUI-only 是由同一份 clean-tree 便携构建目录派生的分包：仅省去另一个 exe，并分别通过离线冒烟（CLI 版本、单奖励/`burst` 预演、合成 UUID 的真实 DPAPI 保存/状态/删除、受保护输出；GUI 的 Tk 初始化、版本和 helper 外部 state 拒绝）。这是 alpha 预发布；历史版本仍可在 Releases 下载（例如 [v0.4.0-alpha.2](https://github.com/deepseekv41flash/hd2-bluecoin-case/releases/tag/v0.4.0-alpha.2)）。
+CLI-only 与 GUI-only 由同一份clean-tree便携目录派生：仅省去另一个exe并分别通过离线冒烟（CLI版本、默认/`burst`预演、合成UUID真实DPAPI保存/状态/删除、受保护输出；GUI Tk初始化、版本与helper外部state拒绝）。这是alpha预发布；历史版本仍可在Releases下载（如[v0.5.0-alpha.1](https://github.com/deepseekv41flash/hd2-bluecoin-case/releases/tag/v0.5.0-alpha.1)）。
 
 SHA-256：
 
 ```text
-ba3e30fdd46fd25edc10d536ea1cc3a510a90d6b3b8e9155e6360e536f4861ab  hd2-bluecoin-case-0.5.0-alpha.1-windows-x64-gui.zip
-8f84af4b85fdf331172768388f118b8e0d7bf0a6af9db2cc0212153fb1845881  hd2-bluecoin-case-0.5.0-alpha.1-windows-x64-cli.zip
-1a2460c3d27d4c387acb03568bbd44ff14c938b62572d17aceae8c20a4473ce4  hd2-bluecoin-case-0.5.0-alpha.1-windows-x64-portable.zip
+本版三包的最终 SHA-256 见发布说明 docs/releases/v0.5.0-alpha.2.md 与 Release 的 SHA256SUMS.txt。
 ```
 
 下载后先核对：`Get-FileHash .\<下载的ZIP名> -Algorithm SHA256`。**构建未签名**，SmartScreen 或安全软件可能提示未知发布者；请只从本仓库 GitHub Releases 或你信任的本地构建获取，并核对 SHA-256。解压后目录内 `PORTABLE_README.txt` 有快速说明，`THIRD_PARTY_NOTICES.txt` 与 `licenses/` 是第三方组件声明。本版发布说明见 [docs/releases/v0.5.0-alpha.1.md](docs/releases/v0.5.0-alpha.1.md)，其中列出三个 ZIP 的完整校验值与验证范围。
@@ -79,7 +79,7 @@ python -m pip install ".[build]"
 python tools/build_portable.py
 ```
 
-构建脚本依次做：版本一致性检查 → 182 项 unittest → 生成图标 → PyInstaller onedir（CLI + 窗口 GUI）→ 复制 LICENSE/说明/第三方声明 → 冻结离线冒烟（含 429/`burst` 计划与合成 UUID 的真实 DPAPI 保险库往返）→ ZIP → SHA-256 → 解压后再冒烟。产物：
+构建脚本依次做：版本一致性检查 → 189 项 unittest → 生成图标 → PyInstaller onedir（CLI + 窗口 GUI）→ 复制 LICENSE/说明/第三方声明 → 冻结离线冒烟（含默认/`burst`计划与合成 UUID 的真实 DPAPI 保险库往返）→ ZIP → SHA-256 → 解压后再冒烟。产物：
 
 - `dist\HD2 BlueCoin Case\`：便携目录；
 - `dist\hd2-bluecoin-case-0.5.0-alpha.1-windows-x64-portable.zip`；
@@ -94,7 +94,7 @@ python tools/build_portable.py
 4. 界面显示**已就绪**后，按提示：若游戏在运行先完全退出 → 点“打开游戏（Steam）”（或自己从 Steam 重启）→ 登录你自己的测试账号并进入大厅/游戏等待。`打开游戏（Steam）` 与 CLI 的 `--launch-game` 使用同一 Steam URI；该分支已在 2026-12-30 的冻结 CLI/GUI 实机验证中通过（GUI 部分由自测控制器调用同一按钮处理函数，不是手工鼠标点击）。
 5. 抓到 token 的瞬间，状态卡立即显示并在本次会话期间保持提示：**“token已获取，现在可以关闭游戏，但是重新登录需要重新获取token”**。此时若不再继续游玩，可以正常退出游戏：退出会关闭游戏连接，排空通常随之提前完成；重新登录会生成新会话并使旧 token 失效，发送完成前不要重新登录。若继续留在游戏中，则恢复阶段仍会等待现有连接关闭或 **180 秒**宽限到期（到期由 TLS `close_notify` 收尾，最多约 3 分钟）。恢复完成后状态显示 hosts 已还原、临时 CA 已移除、本地中继已排空/停止，随后自动读取本机游戏 exe 生成预演。读取失败时可手动选择 `bin\helldivers2.exe`；版本布局不匹配时会明确提示尚未适配，不会发送请求。开始页的“抓取成功后加密保存 token 到本地”复选框默认不勾选；勾选后抓到 token 时额外写入当前 Windows 用户的 DPAPI 加密保险库（详见下文“可选：加密保险库、探活与复用”）。
 6. 预演页显示打码会话（长度 36 + sha8）、发送规则，以及“奖励类型（单选）”下拉框：默认“超级货币 Super Credits · mixId 2254107389 · 活动 2140130854”，也可选奖章可用余额（`1276729503`）、申购点（`3608481516`）或奖章累计总数别名（`2398121714`，与奖章余额是同一活动）。每轮只发所选奖励的一条 POST，不会同时发另外两种。设置轮数 1–20，再选择发送模式：稳妥间隔（默认，轮间冷却默认 25 秒）或短间隔连发后长等待（每批 1–20 条、默认 8；批后冷却默认 65 秒），也可调整轮间冷却。点击**确认发送（按上方轮数）**后还会弹出一个**默认“否”**的确认框；确认框写明所选 mixId/活动、每批大小、冷却与轮数；确认前不向奖励接口发请求。
-7. 发送中状态实时显示当前阶段：429 时显示“冷却 N 秒后重试第 X 轮”，每批发满后显示“长冷却 N 秒后继续下一轮”。单轮也有“停止后续轮次”按钮，可在冷却等待时立即取消；请求进行中则等该条返回后停止，不再发起后续轮次或重试。结果页逐项显示轮次、实际 HTTP 尝试（含 429）、成功数、HTTP、HashStatus、accepted、rewarded、`mixId × amount` 与最终停止原因；429 恢复会显示“等待重试 N 次后恢复”，只有重试预算用尽才显示“429自动等待重试次数已用尽”。非429失败或空奖励仍即停，不会重试。“完成”会清除内存里的会话与签名材料（已显式保存的加密保险库不会自动删除）。
+7. 发送中状态实时显示当前阶段：429时显示“冷却N秒后重试第X轮”，每批发满后显示“长冷却N秒后继续下一轮”。发送页始终有“停止后续轮次”，冷却等待中可立即取消；请求进行中则等该条返回后停止。结果页标明“第N次测试”，逐项显示轮次、实际HTTP尝试（含429）、成功数、HTTP、HashStatus、accepted、rewarded、`mixId × amount`与最终原因。**结果页主按钮“继续用当前会话测试”**：不重新抓取、不重新加载签名块、不再次探活，token/keyblock与当前奖励/轮数/模式设置保留；修改设置后每次发送仍需明确确认。若token仍有效，429耗尽、空奖励、普通失败、取消和发送异常后都可继续；仅HTTP401/403显示“当前会话token已失效”并禁止复用，需清除会话重新抓取。**“结束并清除会话”**需确认，只清内存token与签名材料，不删除显式保存的DPAPI保险库；关闭窗口也会清除内存会话。
 8. **“清理残留”始终在底部**：清理会验证并还原 hosts、移除临时 CA、停止本地服务；清理未完成前窗口会阻止直接退出（关窗会先尝试取消并清理）。
 
 底部“诊断”可展开日志，并可“保存脱敏诊断…”为 JSON；默认不含 token、`X-Signature`、请求字段、账号 ID、原始响应或 keyblock（同时把外网 IP 与用户目录替换为占位符）。

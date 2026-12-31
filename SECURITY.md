@@ -19,7 +19,7 @@
 
 抓包会看到经本机中继的该 API 流量请求头；实现只提取 `Authorization: session <UUID>`，不记录请求/响应正文、不代理其他域名。抓包状态、临时证书私钥与捕获的 token 都位于用户私有目录/仓外，不应复制进仓库或公开日志。live 验证结束后应删除捕获的 token 文件。
 
-**GUI 的会话生命周期**：默认把抓取得到的 token 只留在进程内存，不写入明文 token 文件、不显示原值、不放入剪贴板或命令行。只有用户在开始页**显式勾选**“抓取成功后加密保存 token 到本地”时，抓到并校验后的 token 才额外用 Windows DPAPI（当前用户范围）加密写入 `%LOCALAPPDATA%\HD2BlueCoinCase\session_vault.dat`；复选框默认关闭，返回开始页重置为关闭。预演页从单选下拉框选择一种奖励 mixId（默认 `2254107389` 超级货币），可选 1–20 轮及默认 `steady` 或 `burst` 模式；发送中可停止，单轮429冷却时也可停止。点击“完成”、开始新一轮或关闭窗口会清除内存中的 token 与签名材料；**已显式保存的加密保险库不会随完成/关窗自动删除**，需用 `token delete` 或手动删除保险库文件。界面/诊断只显示长度与 sha8，不显示token或密文。
+**GUI 的会话生命周期**：默认把抓取得到的 token 只留在进程内存，不写入明文 token 文件、不显示原值、不放入剪贴板或命令行。只有用户在开始页**显式勾选**“抓取成功后加密保存 token 到本地”时，抓到并校验后的 token 才额外用 Windows DPAPI（当前用户范围）加密写入 `%LOCALAPPDATA%\HD2BlueCoinCase\session_vault.dat`；复选框默认关闭，返回开始页重置为关闭。顶部流程为`1 获取会话 → 2 预演设置 ⇄ 3 发送 / 结果`：获取token与加载签名材料只做一次，发送结果或发送异常后可点“继续用当前会话测试”保留内存token/keyblock回到预演，修改奖励/轮数/模式/冷却后每次重新确认发送；反复测试本身不清除token、不重新抓取、不重新登录、不额外探活。只有明确点“结束并清除会话”并确认、关闭窗口、清理完成或用户重新登录使旧token失效时才清除内存会话；服务器返回HTTP401/403时结果页阻止继续复用并要求清除后重新抓取。**已显式保存的加密保险库不会随结束/完成/关窗自动删除**，需用 `token delete` 或手动删除保险库文件。界面/诊断只显示长度、sha8与不含秘密的会话内测试次数，不显示token或密文。
 
 **清理未完成时的保护**：GUI 在 hosts 未验证干净时会让中继继续运行，并阻止直接关闭窗口（关闭会先请求取消/清理）；请使用始终可见的“清理残留”并等待验证结果。源码与冻结 exe 使用同一套 `_privileged` 校验；冻结版通过 `--internal-privileged-helper` 让同一个 exe 重新进入助手模式，不通过命令行传入任意主机、路径或证书。0.2.0 起，只有确认 UAC 根本没启动（`ElevationNotStarted`）且独立复核 hosts 仍干净时，才跳过多余的第二次清理 UAC；其他授权失败仍按保守清理处理。
 
@@ -47,8 +47,8 @@
 
 ## 便携包、签名与更新
 
-- **当前预发布版 [v0.5.0-alpha.1](https://github.com/deepseekv41flash/hd2-bluecoin-case/releases/tag/v0.5.0-alpha.1)**：在单奖励与关闭游戏提示基础上加入HTTP429有界等待重试、`steady`/`burst`发送模式和显式DPAPI保险库、只读探活复用。已通过182项离线测试、真实DPAPI临时路径往返、干净树冻结构建与离线冒烟；**尚未用真实账号token对线上探活或新发送策略做产品级live**。GitHub Release提供合并便携包、CLI-only、GUI-only与`SHA256SUMS.txt`；说明见[`docs/releases/v0.5.0-alpha.1.md`](docs/releases/v0.5.0-alpha.1.md)。这些PyInstaller onedir包**未签名**，无自动更新或更新提示；只从本仓库Releases或可信构建获取，并核对`SHA256SUMS.txt`/`Get-FileHash`。
-- **token 不能靠关闭游戏吊销（安全边界）**：历史研究在测试号实测，关闭/强杀游戏后旧token仍有效；建立新登录会话后旧token返回401。关闭游戏只是结束本地连接与任务，不是服务端注销；GUI默认内存会话在“完成”/关窗时清除，显式DPAPI保险库会保留到删除/覆盖，CLI私有明文token文件用后须自行删除。怀疑泄露时，应重新登录建立新会话使旧token失效；发送前不要重新登录，否则需重新抓取。新版本保存的token也可先用`token probe`/GUI探活确认；`invalid`（401/403）或`unknown`（429/网络/意外状态等）都不会自动发送奖励。该结论来自2026-12-13历史实测，服务器策略可能变化。
+- **当前预发布版 [v0.5.0-alpha.2](https://github.com/deepseekv41flash/hd2-bluecoin-case/releases/tag/v0.5.0-alpha.2)**：在0.5.0-alpha.1的429有界等待重试、`steady`/`burst`发送模式、显式DPAPI保险库与只读探活之上，将GUI测试阶段改为同一会话可反复进入预演/发送/结果的工作台；一次获取token可多次调整并确认发送，仅明确结束/关窗/401或403/重新登录失效后才需重新获取。已通过189项离线测试（新增7项GUI流程/模型）、真实DPAPI临时路径往返、干净树冻结构建与离线冒烟；**尚未用真实账号token对线上探活或新发送策略做产品级live**。GitHub Release提供合并便携包、CLI-only、GUI-only与`SHA256SUMS.txt`；说明见[`docs/releases/v0.5.0-alpha.2.md`](docs/releases/v0.5.0-alpha.2.md)。这些PyInstaller onedir包**未签名**，无自动更新或更新提示；只从本仓库Releases或可信构建获取，并核对`SHA256SUMS.txt`/`Get-FileHash`。
+- **token 不能靠关闭游戏吊销（安全边界）**：历史研究在测试号实测，关闭/强杀游戏后旧token仍有效；建立新登录会话后旧token返回401。关闭游戏只是结束本地连接与任务，不是服务端注销；GUI默认内存会话只在明确确认“结束并清除会话”、关窗或清理完成时清除，返回预演反复测试不会清除；服务器401/403后阻止继续复用并要求重新抓取，显式DPAPI保险库会保留到删除/覆盖，CLI私有明文token文件用后须自行删除。怀疑泄露时，应重新登录建立新会话使旧token失效；发送前不要重新登录，否则需重新抓取。新版本保存的token也可先用`token probe`/GUI探活确认；`invalid`（401/403）或`unknown`（429/网络/意外状态等）都不会自动发送奖励。该结论来自2026-12-13历史实测，服务器策略可能变化。
 - **历史预发布版 [v0.3.0-rc.2](https://github.com/deepseekv41flash/hd2-bluecoin-case/releases/tag/v0.3.0-rc.2)** 保留可下载：它是防火墙修复的 rc 构建，合并包与当时 live 验证 ZIP 相同；其旧版每轮三活动/60条实测属于历史行为，不是 alpha 单奖励机制的实测。rc.2 的说明见 [`docs/releases/v0.3.0-rc.2.md`](docs/releases/v0.3.0-rc.2.md)。
 - 便携包内的第三方组件与许可原文见 `THIRD_PARTY_NOTICES.txt` 与 `licenses/`；`BUILD_INFO.txt` 记录版本、提交与构建环境。不要打包游戏 exe、真实 512 字节块、token、私有报告或 denylist；对应源码须按 GPLv3 随分发提供。
 - 便携版 CLI 的 `capture --out` 同样拒绝写入解压后的安装目录与 `_internal` 资源目录；只允许写到用户选定的安装树之外的位置。
