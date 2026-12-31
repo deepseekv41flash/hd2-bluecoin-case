@@ -678,4 +678,11 @@
 
 ### 18.4 冻结构建与发布
 
-- **待 clean-tree 构建与 GitHub 发布后回填**。
+- **clean-tree构建**：detached worktree源提交`a2bc53c2869ba902344437af2ddd1d2dbd5e95f0`；`python -X utf8 tools/build_portable.py`退出0。构建内**195 tests OK（17.163秒）**；BUILD_INFO：version`0.5.0-alpha.6`、built_utc`2026-12-31T07:28:13.687864+00:00`、source_tree_dirty=no、Python3.13.9/PyInstaller6.16.0、unsigned、live_validated=no。
+- **构建内冻结smoke**：冻结CLI版本`hd2-bluecoin 0.5.0-alpha.6`；默认/burst2×3干跑、合成UUID真实DPAPI保存→状态→删除、非法输入、protected-out、helper派发、GUI启动初始化通过；ZIP 980 entries，干净解压再smoke通过。冻结GUI仍只做初始化，未在冻结exe中驱动预演下拉或删除按钮；UI行为由源码Tk/临时DPAPI探针验证。
+- **冻结CLI选择探针**：合成token/keyblock仅离线dry-run；`--mix-id 1276729503`退出0，计划`reward_mix_id=1276729503`、`activities=[170839374]`、`passes_requested=1`、`max_requests=1`；`--mix-id 2398121714`退出2，stderr `invalid choice: '2398121714' (choose from 2254107389, 1276729503, 3608481516)`；`redeem --help`含三奖励与累计计数说明。stderr不含token；无奖励网络请求。
+- **资产**：portable 980唯一entries、17,625,310 bytes、SHA-256 `f0486cf03d2433add40e062890c1a1b751aff68ab6c18725f2ddec802e336cc7`；CLI-only 980唯一entries、15,274,104 bytes、SHA-256 `ad7cd72468d77f77086012d99108bfac25306108b6631673271fff2ccc471131`；GUI-only 980唯一entries、15,474,394 bytes、SHA-256 `1361e788ca29d0dfce8fd08b24984bb018adc4af7a6487514e456f124e87bf7b`。同一已验证便携目录派生、未重编译，各自临时解压smoke通过：CLI版本/默认+burst/DPAPI/protected-out；GUI-only版本/启动/helper外部state拒绝。EDITION.txt更新为alpha.6规范奖励/GUI删除说明，两包各只含本版exe。
+- **清单/本地校验**：`SHA256SUMS.txt`359 bytes、SHA-256 `d3cf898590ebd28ee268f3028f42d0c96a4e1ffe2b91f85794cd02da9a5077d6`；三包`sha256sum -c` OK。
+- **CI（构建源）**：源提交`a2bc53c` checks run`52923512414` success。
+- **归档文档时点说明**：三包来自构建准备提交`a2bc53c`；最终哈希/构建/发布记录在构建后回填仓库。包内README的SHA-256区块、CHANGELOG构建段仍为预发布文案；最终校验值以Release资产`SHA256SUMS.txt`、本仓发布说明与本节为准。
+- **发布/API**：待发布后核对并回填。

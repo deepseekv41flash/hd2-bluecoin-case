@@ -23,7 +23,10 @@
 
 ### Build/release status
 
-- **待 clean-tree 构建与发布后回填**。
+- **clean-tree构建**：commit`a2bc53c2869ba902344437af2ddd1d2dbd5e95f0`（`fix(gui): consolidate reward choices and allow deleting saved token`）；BUILD_INFO version`0.5.0-alpha.6`、source_tree_dirty=no、UTC`2026-12-31T07:28:13.687864+00:00`、Python3.13.9/PyInstaller6.16.0、unsigned、live_validated=no。构建内**195 tests OK（17.163秒）**；冻结离线smoke通过（版本、默认/burst2×3、合成UUID真实DPAPI往返、非法输入、protected-out、helper、GUI初始化及解压后冒烟）。冻结GUI仅初始化，未驱动预演/删除按钮，两项UI修复由源码真实Tk/临时DPAPI/截图验证。
+- **冻结CLI选择探针**：合成token/keyblock仅dry-run；`--mix-id 1276729503`退出0，`reward_mix_id=1276729503`、`activities=[170839374]`、`max_requests=1`；`--mix-id 2398121714`退出2，stderr invalid choice只列2254107389/1276729503/3608481516；`redeem --help`列三规范奖励并注明239是累计计数；不含token。
+- **资产**：portable `f0486cf03d2433add40e062890c1a1b751aff68ab6c18725f2ddec802e336cc7`（17,625,310 bytes，980唯一entries）；CLI-only `ad7cd72468d77f77086012d99108bfac25306108b6631673271fff2ccc471131`（15,274,104 bytes，980唯一entries）；GUI-only `1361e788ca29d0dfce8fd08b24984bb018adc4af7a6487514e456f124e87bf7b`（15,474,394 bytes，980唯一entries）。CLI-only/GUI-only从同一已验证便携目录派生、未重编译，各自解压smoke通过；EDITION.txt为alpha.6规范奖励/GUI删除说明，两包只含本版exe。manifest359 bytes SHA-256`d3cf898590ebd28ee268f3028f42d0c96a4e1ffe2b91f85794cd02da9a5077d6`，本地sha256sum -c全OK。
+- **CI**：源提交`a2bc53c` checks run`52923512414`success。发布状态、四资产服务端核对与发布文档CI见随后发布核对记录及[docs/evidence.md](docs/evidence.md)§18.4。
 
 ## 0.5.0-alpha.5 — 2026-12-31
 
