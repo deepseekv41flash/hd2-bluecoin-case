@@ -6,11 +6,36 @@
 >
 > **前基线提交**：`fb54720b100205a5702f3a04366d382d1b8b3fd0`（`0.2.0-rc.1`）；rc.2 的代码/构建提交为 `59748bf96fab28d057d405543112ea091442d043`，最终文档提交以 `git log` 为准；下方 rc.1/0.2.0 记录保留为已验证基线
 >
-> **当前版本与形态**：`0.5.0-alpha.4`（将有限总轮数上限由20提高到200，每批条数上限保持20；steady轮数1–200，burst每批1–20条×批次数1–200且乘积≤200，默认值/警告/完整批次不变；继承alpha.3按模式禁用控件、同会话复测、429有界等待与显式DPAPI保险库）。源码测试**192项通过**；前版alpha.3及更早保留历史。未对新上限、更大批量或新发送策略做实机live；未签名无自动更新。
+> **当前版本与形态**：`0.5.0-alpha.5`（修复用户截图反馈的GUI预演页主操作按钮消失：预览设置/规则放入独立垂直滚动区，“确认发送/确认再次发送”与“结束并清除会话”固定在滚动区下方、全局页脚上方；继承alpha.4的200轮上限/每批≤20与全部发送逻辑）。源码测试**193项通过**（新增1项真实Tk几何/滚轮回归）；前版alpha.4及更早保留历史。修复已做源码Tk多尺寸截图核对，未对真实抓包的冻结GUI做手工live；未签名无自动更新。
 
 这份文档给下一会话或下一位维护者直接接手用。聊天记录不是前提；先读本文，再按需查 [README](../README.md)、[SECURITY](../SECURITY.md)、[evidence](evidence.md)、[CHANGELOG](../CHANGELOG.md) 和源码。
 
-## 0.5.0-alpha.4 最新交接（2026-12-31，优先阅读）
+## 0.5.0-alpha.5 最新交接（2026-12-31，优先阅读）
+
+> 本段优先于历史。用户截图反馈GUI预演页“开始发送的按钮会显示不出来”。根因是预览页主操作栏位于长设置/规则之后被定高窗口裁掉，不是发送逻辑故障；已改为固定操作栏+独立滚动内容并准备alpha.5修复版。
+
+### 根因与证据
+
+- 截图显示预演页仅见清理/诊断/保存诊断页脚，主发送按钮不见。修复前源码Tk探测：主窗口请求高度约1134px，`960x830`默认或`1919x1025`可视客户区都不足；`body`请求高793但实际仅489（830高）/684（1025高），末尾发送与结束按钮`winfo_ismapped()==0`。用户报告于alpha.4；该版本的范围/说明文案较长，修复前的alpha.4源码在真实Tk中稳定复现。未单独测量alpha.3的请求高度，不把历史版本归因当作已证事实。
+
+### 实现
+
+- **gui.py固定操作栏**：`_build_preview`先创建`action_row=tk.Frame(self.body)`并`pack(side="bottom", fill="x", pady=(8,0))`；主按钮“确认发送（按上方轮数）”/复测“确认再次发送（按上方设置）”与“结束并清除会话”放在该栏，主按钮记入`_body_refs["send_btn"]`。按钮位于全局页脚上方，不随内容滚动。
+- **独立滚动区**：预览标题、会话/设置、模式参数、规则、说明置于`tk.Canvas`（highlightthickness0/border0/yscrollincrement24）+ `ttk.Scrollbar` + 内部`tk.Frame`窗口；Canvas网格权重1并填充剩余body。Canvas `<Configure>`把嵌入窗口宽度设为可视宽；内部Frame `<Configure>`同步scrollregion；Canvas与内容全部后代绑定`<MouseWheel>`，返回`break`以防滚轮误改Spinbox，滚轮增减按delta/120，非120用符号。滚动条随时可用。
+- **内容路由**：新增`_content_parent`/`_preview_canvas`；`_add`和`_card`用显式parent → `_content_parent` → `self.body`。`_render`清旧状态、销毁body子控件、构建后`finally`清除`_content_parent`；其他阶段仍直接挂在body，行为不变。说明尾注留在滚动区末尾。
+- **未改**：发送参数/默认/警告、按钮文案与命令、CLI、抓取与发送协议、429/保险库、结果/发送/错误页布局。版本`__init__.py`/`pyproject.toml`升至`0.5.0-alpha.5`。
+
+### 验证
+
+- `py_compile -W error`通过；全量`python -X utf8 -m unittest discover -s tests -q` **193项通过**（13.359秒），原192项加GUI几何/滚轮回归1项。hygiene与`git diff --check`通过。
+- 新回归`test_preview_actions_stay_visible_and_content_scrolls_at_short_heights`在真实Tk根窗口（deiconify）覆盖880x700/960x830/1280x900：发送按钮mapped且底边在窗口内；滚动内容高于Canvas；实际`<MouseWheel>`事件使yview下移且Spinbox值保持8；滚到底后yview[1]≈1.0且按钮屏幕y不变。
+- 手动探针：修复后880x700/960x830/1280x900/1919x1025按钮mapped，滚动时固定；源码Tk实际窗口截图960x830、1600x900、880x700已目视确认。探针是合成内存会话的预演页面，无抓包/网络/发送；未对真实抓包冻结GUI进行手工live。
+
+### 构建与发布记录
+
+- **待 clean-tree 构建与 GitHub 发布后回填实际 commit/BUILD_INFO/哈希/大小/CI/release id**。
+
+## 0.5.0-alpha.4 交接（2026-12-31，历史）
 
 > 本段优先于历史。用户质疑20轮上限对burst理论可发送量过低；决定将有限总轮数上限提高到**200**，每批条数上限保持**20**，并同步GUI、CLI、测试、文档与构建发布。未改为无限模式。
 

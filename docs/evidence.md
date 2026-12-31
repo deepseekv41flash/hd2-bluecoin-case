@@ -619,3 +619,28 @@
 - **归档文档时点说明**：三包来自构建准备提交`0259c02`；最终哈希、构建/发布记录是在构建完成后回填到仓库文档。因此包内README的SHA-256区块与CHANGELOG的构建段保留预发布文案；最终校验值以Release资产`SHA256SUMS.txt`、本仓发布说明与本节为准。
 - **发布/API核对**：已发布GitHub pre-release `v0.5.0-alpha.4`（release id`504950520`，draft=false/prerelease=true，publishedAt`2026-12-31T05:30:27Z`，target/tag ref`76828056ec8f071e40c06fc5c47ff76132e54f58`，https://github.com/deepseekv41flash/hd2-bluecoin-case/releases/tag/v0.5.0-alpha.4 ）；`git ls-remote --tags origin refs/tags/v0.5.0-alpha.4`指向同一提交。四资产均state=uploaded，服务端digest/size与本地、README、发布说明及清单一致：portable id`976156351`、17,614,926 bytes、digest`sha256:f1859c6fd930114f247152fa0e7c0b5408ddf24d627f6eda42bea74145c4a128`；CLI-only id`976157427`、15,266,861 bytes、digest`sha256:add85eab810e57474f858fd046a1893a224d6c48082e6eb0343eb9eb4a804dbb`；GUI-only id`976161119`、15,463,934 bytes、digest`sha256:8e7659d6b1462a70981736cf615cf1946652777d8b17ee3f95c9672a024472e1`；manifest id`976156026`、359 bytes、digest`sha256:cd3bcd7f5582dfea0a1b39fff071ab5f9c34655fd193f456615924d315c13dbf`。资产经持久空草稿+上传API完成，未重建已验证归档；草稿先经API逐项核对digest/大小，随后PATCH draft=false/prerelease=true。
 - **CI**：源提交`0259c02` run`52908276618`success；构建记录/发布说明提交`7682805` run`52908603796`success，同一提交的tag push run`52908986608`success。归档来自`0259c02`而非后续文档提交，资产不改。
+
+## 17. 0.5.0-alpha.5：修复GUI预演页主操作按钮不可见（2026-12-31，离线Tk与截屏）
+
+### 17.1 用户反馈与根因
+
+- 用户给出v0.5.0-alpha.4预演页截图：窗口已显示预演状态、会话、奖励/模式设置及规则，但底部仅有“清理残留/显示诊断/保存脱敏诊断…”，看不到主发送按钮。截图未显示异常对话框或崩溃。
+- 在修复前源码上用合成内存会话复现（`960x830`实际Tk窗口）：主窗口请求高度约1134px大于实际客户区830px；`body`请求高793px、实际只分得489px。末尾按钮因pack无处分配而保持1px高且`winfo_ismapped()==0`，被body裁掉；增大窗口到`1919x1025`仍只分得684px（请求793），仍不够。默认/最小窗口（960x830、960x700、1280x900）同样复现。根因是预演页把主操作栏放在长内容之后且body不可滚动；不是抓取、签名、发送逻辑或网络故障。
+
+### 17.2 修复内容
+
+- `gui.py`：新增`_content_parent`/`_preview_canvas`。`_add`、`_card`优先使用显式parent，其次预览滚动内容Frame，最后原`self.body`；`_render`清旧引用、销毁body子控件并在`finally`复位内容父级，避免影响其他页面。
+- `_build_preview`先在body底部pack固定`action_row`，置入“确认发送（按上方轮数）”/复测“确认再次发送（按上方设置）”和“结束并清除会话”；主按钮保存到`_body_refs["send_btn"]`。标题、会话卡、奖励/模式设置、规则和说明放入`Canvas`+`ttk.Scrollbar`+内部Frame；Canvas/Frame尺寸与scrollregion动态同步；滚轮绑定内容全部后代并返回`break`，防止误改Spinbox；滚动只影响中间区域，固定操作栏与全局页脚不动。
+- 文案、按钮命令、模式禁用逻辑、上限200/每批20、发送参数/协议、429、保险库、结果/错误视图均未改；版本升至`0.5.0-alpha.5`。
+
+### 17.3 离线验证与边界
+
+- 全量`python -X utf8 -m unittest discover -s tests -q`：**193 tests in 13.359s, OK**（alpha.4的192+1）；`py_compile -W error`、hygiene与`git diff --check`通过。
+- 新增`test_preview_actions_stay_visible_and_content_scrolls_at_short_heights`：真实Tk根窗口deiconify，覆盖`880x700`、`960x830`、`1280x900`；主按钮`winfo_ismapped`且底边≤窗口客户区；滚动内容高度>Canvas高度；对Spinbox发实际`<MouseWheel>`事件后Canvas yview下移而Spinbox值仍8；`yview_moveto(1.0)`后yview末端≈1.0、按钮屏幕y坐标不变。
+- 修复后手动Tk探测（合成内存会话，无网络）：`880x700`根请求597x657、Canvas817x308、内容高750，按钮屏幕y588..631且映射；`960x830` Canvas897x438、按钮718..761；`1280x900` Canvas1217x508、按钮788..831；`1919x1025` Canvas1856x633、按钮913..956。各尺寸滚到底按钮y不变，yview分别从顶部到末端`(0.608,1.0)`/`(0.416,1.0)`/`(0.352,1.0)`/`(0.16,1.0)`，内容可达。
+- 用Pillow `ImageGrab`抓取实际源码Tk窗口（960x830、1600x900、880x700），目视确认主按钮固定显示、中间区域有滚动条且内容正常；截图仅用于本轮验证，位于仓外私有临时目录，不是冻结GUI手工live。
+- **边界**：未在冻结GUI里走真实抓包/发送，未验证用户本机DPI或极端窗口尺寸；修复改变的是布局呈现，业务发送逻辑未改。
+
+### 17.4 冻结构建与发布
+
+- **待 clean-tree 构建与 GitHub 发布后回填**。

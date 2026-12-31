@@ -4,10 +4,12 @@
 
 0.2.0 起，产品有两种形态：
 
-- **Windows x64 便携包（onedir ZIP，无需安装 Python/Git）**：图形界面 `HD2 BlueCoin Case.exe` + 命令行 `hd2-bluecoin.exe` 共用 `_internal/`。当前预发布版为 **[v0.5.0-alpha.4](https://github.com/deepseekv41flash/hd2-bluecoin-case/releases/tag/v0.5.0-alpha.4)**（**将有限总轮数上限提高到200；每批条数上限保持20，burst按每批条数×批次数推导总轮数**，继承alpha.3按模式禁用控件与alpha.2同会话反复测试工作台；功能候选alpha，尚未对新上限做实机live）；附带合并便携包及CLI-only/GUI-only ZIP与`SHA256SUMS.txt`。历史**[v0.5.0-alpha.3](https://github.com/deepseekv41flash/hd2-bluecoin-case/releases/tag/v0.5.0-alpha.3)**、**[v0.5.0-alpha.2](https://github.com/deepseekv41flash/hd2-bluecoin-case/releases/tag/v0.5.0-alpha.2)**、**[v0.5.0-alpha.1](https://github.com/deepseekv41flash/hd2-bluecoin-case/releases/tag/v0.5.0-alpha.1)**、**[v0.4.0-alpha.2](https://github.com/deepseekv41flash/hd2-bluecoin-case/releases/tag/v0.4.0-alpha.2)**等保留可下载。由[`tools/build_portable.py`](tools/build_portable.py)构建；**未做Authenticode签名**。
+- **Windows x64 便携包（onedir ZIP，无需安装 Python/Git）**：图形界面 `HD2 BlueCoin Case.exe` + 命令行 `hd2-bluecoin.exe` 共用 `_internal/`。当前预发布版为 **[v0.5.0-alpha.5](https://github.com/deepseekv41flash/hd2-bluecoin-case/releases/tag/v0.5.0-alpha.5)**（**修复GUI预演页主操作按钮被长内容挤出窗口：发送/结束操作固定可见，设置与说明在独立滚动区；继承alpha.4的有限总轮数上限200与每批上限20**；功能候选alpha，修复已离线验证与截屏核对，尚未对真实抓包的冻结GUI做手工live）；附带合并便携包及CLI-only/GUI-only ZIP与`SHA256SUMS.txt`。历史**[v0.5.0-alpha.4](https://github.com/deepseekv41flash/hd2-bluecoin-case/releases/tag/v0.5.0-alpha.4)**、**[v0.5.0-alpha.3](https://github.com/deepseekv41flash/hd2-bluecoin-case/releases/tag/v0.5.0-alpha.3)**、**[v0.5.0-alpha.2](https://github.com/deepseekv41flash/hd2-bluecoin-case/releases/tag/v0.5.0-alpha.2)**、**[v0.5.0-alpha.1](https://github.com/deepseekv41flash/hd2-bluecoin-case/releases/tag/v0.5.0-alpha.1)**、**[v0.4.0-alpha.2](https://github.com/deepseekv41flash/hd2-bluecoin-case/releases/tag/v0.4.0-alpha.2)**等保留可下载。由[`tools/build_portable.py`](tools/build_portable.py)构建；**未做Authenticode签名**。
 - **源码 / pip 安装**：`python -m hd2bluecoin ...` 保留给自动化、高级用户与测试；也可 `python -m hd2bluecoin.gui` 或安装后的 `hd2-bluecoin-gui`。
 
-> **当前版本状态（0.5.0-alpha.4，2026-12-31）**：将有限总轮数上限从20提高到**200**，同时保持**每批最多20条**的burst安全边界。`steady`轮数、burst批次数范围均为1–200，burst每批条数仍为1–20；总轮数=每批条数×批次数且≤200（例如每批10条×20批=200轮）。默认值不变：steady 1轮/25秒；burst每批8条×1批=8轮/批后65秒。**200是可选上限，不是建议一次跑满，也不代表安全配额**；每批≥9条的原历史失败边界警告、批后冷却<60秒警告和每批最多20条均保留。alpha.3的按模式禁用控件、只读总轮数乘法公式、完整批次（无尾批）、CLI拒绝模式不适用flag、仅HTTP401/403失效门禁、同会话复测、429有界等待、显式DPAPI保险库与测试工作台均不变。仍无无限模式、无并发；仅离线测试验证，未用真实账号验证更大批量或新上限。
+> **当前版本状态（0.5.0-alpha.5，2026-12-31）**：修复用户截图反馈的GUI预演页“找不到开始发送按钮”。根因是预览把主操作按钮放在很高的设置与规则内容末尾，Tk按窗口高度分配body后裁掉超出部分；修复前本机实测主窗口请求高度约1134px，默认830px、最小700px及用户约1025px高的窗口均不足，按钮与“结束并清除会话”未映射。现在**主操作栏固定在预览内容下方、全局页脚上方**，始终显示“确认发送（按上方轮数）”或复测时“确认再次发送（按上方设置）”及“结束并清除会话”；标题、会话/设置卡、模式参数、规则与说明放入**独立垂直滚动区**，可用右侧滚动条或鼠标滚轮浏览，滚动时主操作栏不移动。仅调整GUI布局，继承alpha.4的有限总轮数200、每批≤20、警告/默认策略，以及alpha.3按模式禁用控件与alpha.2同会话复测；CLI、发送协议、429/保险库逻辑不变。离线193项测试与真实Tk截图核对，未对真实抓包的冻结GUI做手工live。
+>
+> **历史版本状态（0.5.0-alpha.4，2026-12-31）**：将有限总轮数上限从20提高到**200**，同时保持**每批最多20条**的burst安全边界。`steady`轮数、burst批次数范围均为1–200，burst每批条数仍为1–20；总轮数=每批条数×批次数且≤200（例如每批10条×20批=200轮）。默认值不变：steady 1轮/25秒；burst每批8条×1批=8轮/批后65秒。**200是可选上限，不是建议一次跑满，也不代表安全配额**；每批≥9条的原历史失败边界警告、批后冷却<60秒警告和每批最多20条均保留。alpha.3的按模式禁用控件、只读总轮数乘法公式、完整批次（无尾批）、CLI拒绝模式不适用flag、仅HTTP401/403失效门禁、同会话复测、429有界等待、显式DPAPI保险库与测试工作台均不变。仍无无限模式、无并发；仅离线测试验证，未用真实账号验证更大批量或新上限。
 >
 > **历史版本状态（0.5.0-alpha.3，2026-12-31）**：修正alpha.2的burst参数模型与界面误导。顶部预演设置现在**按发送模式启用/禁用输入**：`steady`只可编辑“轮数”和“轮间冷却”，每批条数、批次数、批后冷却禁用；`burst`只可编辑**每批条数、批次数、批后冷却**，“轮数”和“轮间冷却”禁用。burst的**总轮数不再是输入**，只读显示`总轮数 = 每批条数 × 批次数`（乘积上限20；每批1–20、批次数1–20），每次恰好发送完整批次，不存在不足一批的尾批。确认框显示乘法公式/总轮数，每批≥9条或批后冷却<60秒有风险警告。CLI同步：burst只用`--batch-size × --batch-count`并推导总pass数，`--passes`/`--pass-interval`仅steady；显式传入不适用于当前模式的flag退出2；`--batch-count`默认1（默认8条×1批=8轮）。报告/诊断新增`batch_count`，burst报告`pass_interval_seconds=null`。alpha.2的同会话反复测试、仅401/403失效门禁、结束确认不删保险库不变。仅离线Tk/CLI测试验证，未做实机live。
 >
@@ -49,7 +51,7 @@
 - 不包含游戏内存读写、进程注入、修改游戏文件、反作弊绕过或驱动；抓包是网络层 TLS 中继，token 不是从进程内存取的。
 - 不发送 `/api/Operation/Mission/end` 假结算，不构造任意奖励字段；奖励由服务器按活动配置决定。
 - 没有无限循环、并发或任意活动 ID 参数。重复发送必须显式配置（CLI `--passes` / `--send-mode` 或 GUI 设置，可停止后续轮次），最多 200 轮（每轮成功目标 1 条，计划成功目标最多 200 条；实际HTTP尝试可因有界429重试更多）。只有 HTTP 429 会按整次运行的等待预算重试待完成轮；其他错误不重试。token 默认不落盘；只有显式 opt-in 才写 DPAPI 加密保险库，且不会写入诊断导出。
-- 0.5.0-alpha.4 没有自动更新、版本检查或代码签名；`capture` 是 Windows 专用（UAC、Schannel、Windows 证书存储、hosts），冻结包目标为 Windows 10/11 x64。
+- 0.5.0-alpha.5 没有自动更新、版本检查或代码签名；`capture` 是 Windows 专用（UAC、Schannel、Windows 证书存储、hosts），冻结包目标为 Windows 10/11 x64。
 
 > **继续开发与维护**：模块地图、抓包清理不变量、实测边界、便携构建、验证结果与剩余路线见 [docs/HANDOFF.md](docs/HANDOFF.md)。
 
@@ -57,24 +59,22 @@
 
 ### 方式一：Windows 便携包（无需 Python/Git）
 
-当前预发布版是 **[v0.5.0-alpha.4](https://github.com/deepseekv41flash/hd2-bluecoin-case/releases/tag/v0.5.0-alpha.4)**：在alpha.3按模式禁用控件、burst每批条数×批次数模型的基础上，将**有限总轮数上限由20提高到200**，每批条数上限仍为20。默认值、429有界等待重试、同会话复测工作台与显式DPAPI token保险库不变。功能候选alpha，已完成离线验证与冻结离线冒烟，**尚未对新上限做实机live**。Release Assets按需下载：
+当前预发布版是 **[v0.5.0-alpha.5](https://github.com/deepseekv41flash/hd2-bluecoin-case/releases/tag/v0.5.0-alpha.5)**：修复预演页主操作按钮在窗口高度不足时被长内容挤出可视区域的问题。**发送/结束主操作栏现在固定可见，设置与规则可独立滚动**；alpha.4的总轮数上限200、每批≤20、默认策略、同会话复测、429有界等待与DPAPI保险库全部保留。功能候选alpha，已完成离线验证、冻结离线冒烟与真实Tk截屏核对；**尚未对真实抓包的冻结GUI做手工live**。Release Assets按需下载：
 
-- `hd2-bluecoin-case-0.5.0-alpha.4-windows-x64-portable.zip`：**合并便携包（推荐）**，同时有 CLI 与 GUI；由干净源码树构建。
-- `hd2-bluecoin-case-0.5.0-alpha.4-windows-x64-cli.zip`：**CLI-only 版**，解压后只有 `hd2-bluecoin.exe`（以及共享 `_internal/`、许可/文档和 `EDITION.txt`），适合命令行/自动化。
-- `hd2-bluecoin-case-0.5.0-alpha.4-windows-x64-gui.zip`：**GUI-only 版**，解压后只有 `HD2 BlueCoin Case.exe`（以及共享 `_internal/`、许可/文档和 `EDITION.txt`），适合只用图形界面的用户。
+- `hd2-bluecoin-case-0.5.0-alpha.5-windows-x64-portable.zip`：**合并便携包（推荐）**，同时有 CLI 与 GUI；由干净源码树构建。
+- `hd2-bluecoin-case-0.5.0-alpha.5-windows-x64-cli.zip`：**CLI-only 版**，解压后只有 `hd2-bluecoin.exe`（以及共享 `_internal/`、许可/文档和 `EDITION.txt`），适合命令行/自动化。
+- `hd2-bluecoin-case-0.5.0-alpha.5-windows-x64-gui.zip`：**GUI-only 版**，解压后只有 `HD2 BlueCoin Case.exe`（以及共享 `_internal/`、许可/文档和 `EDITION.txt`），适合只用图形界面的用户。
 - `SHA256SUMS.txt`：三个 ZIP 的 SHA-256 清单；下载后请逐包核对。
 
-CLI-only 与 GUI-only 由同一份clean-tree便携目录派生：仅省去另一个exe并分别通过离线冒烟（CLI版本、默认/`burst`预演、合成UUID真实DPAPI保存/状态/删除、受保护输出；GUI Tk初始化、版本与helper外部state拒绝）。这是alpha预发布；历史版本仍可在Releases下载（如[v0.5.0-alpha.3](https://github.com/deepseekv41flash/hd2-bluecoin-case/releases/tag/v0.5.0-alpha.3)）。
+CLI-only 与 GUI-only 由同一份clean-tree便携目录派生：仅省去另一个exe并分别通过离线冒烟（CLI版本、默认/`burst`预演、合成UUID真实DPAPI保存/状态/删除、受保护输出；GUI Tk初始化、版本与helper外部state拒绝）。这是alpha预发布；历史版本仍可在Releases下载（如[v0.5.0-alpha.4](https://github.com/deepseekv41flash/hd2-bluecoin-case/releases/tag/v0.5.0-alpha.4)）。
 
 SHA-256：
 
 ```text
-8e7659d6b1462a70981736cf615cf1946652777d8b17ee3f95c9672a024472e1  hd2-bluecoin-case-0.5.0-alpha.4-windows-x64-gui.zip
-add85eab810e57474f858fd046a1893a224d6c48082e6eb0343eb9eb4a804dbb  hd2-bluecoin-case-0.5.0-alpha.4-windows-x64-cli.zip
-f1859c6fd930114f247152fa0e7c0b5408ddf24d627f6eda42bea74145c4a128  hd2-bluecoin-case-0.5.0-alpha.4-windows-x64-portable.zip
+（v0.5.0-alpha.5 构建完成后填写校验值）
 ```
 
-下载后先核对：`Get-FileHash .\<下载的ZIP名> -Algorithm SHA256`。**构建未签名**，SmartScreen 或安全软件可能提示未知发布者；请只从本仓库 GitHub Releases 或你信任的本地构建获取，并核对 SHA-256。解压后目录内 `PORTABLE_README.txt` 有快速说明，`THIRD_PARTY_NOTICES.txt` 与 `licenses/` 是第三方组件声明。本版发布说明见 [docs/releases/v0.5.0-alpha.4.md](docs/releases/v0.5.0-alpha.4.md)，其中列出三个 ZIP 的完整校验值与验证范围。
+下载后先核对：`Get-FileHash .\<下载的ZIP名> -Algorithm SHA256`。**构建未签名**，SmartScreen 或安全软件可能提示未知发布者；请只从本仓库 GitHub Releases 或你信任的本地构建获取，并核对 SHA-256。解压后目录内 `PORTABLE_README.txt` 有快速说明，`THIRD_PARTY_NOTICES.txt` 与 `licenses/` 是第三方组件声明。本版发布说明见 [docs/releases/v0.5.0-alpha.5.md](docs/releases/v0.5.0-alpha.5.md)，其中列出三个 ZIP 的完整校验值与验证范围。
 
 #### 自行本地构建（开发者）
 
@@ -85,10 +85,10 @@ python -m pip install ".[build]"
 python tools/build_portable.py
 ```
 
-构建脚本依次做：版本一致性检查 → 192 项 unittest → 生成图标 → PyInstaller onedir（CLI + 窗口 GUI）→ 复制 LICENSE/说明/第三方声明 → 冻结离线冒烟（含默认/`burst`计划与合成 UUID 的真实 DPAPI 保险库往返）→ ZIP → SHA-256 → 解压后再冒烟。产物：
+构建脚本依次做：版本一致性检查 → 193 项 unittest → 生成图标 → PyInstaller onedir（CLI + 窗口 GUI）→ 复制 LICENSE/说明/第三方声明 → 冻结离线冒烟（含默认/`burst`计划与合成 UUID 的真实 DPAPI 保险库往返）→ ZIP → SHA-256 → 解压后再冒烟。产物：
 
 - `dist\HD2 BlueCoin Case\`：便携目录；
-- `dist\hd2-bluecoin-case-0.5.0-alpha.4-windows-x64-portable.zip`；
+- `dist\hd2-bluecoin-case-0.5.0-alpha.5-windows-x64-portable.zip`；
 - `dist\SHA256SUMS.txt`。
 
 
@@ -99,7 +99,7 @@ python tools/build_portable.py
 3. 点击**开始抓取会话**，UAC 弹窗选择“是”。这同一次授权会为便携版当前 exe 添加最小防火墙放行规则（仅入站 TCP 443，结束后保留），并临时修改 hosts 与受信任根存储；界面持续显示阶段，并有“取消抓取并恢复网络”。正常情况下不会再弹出 Windows 防火墙询问。
 4. 界面显示**已就绪**后，按提示：若游戏在运行先完全退出 → 点“打开游戏（Steam）”（或自己从 Steam 重启）→ 登录你自己的测试账号并进入大厅/游戏等待。`打开游戏（Steam）` 与 CLI 的 `--launch-game` 使用同一 Steam URI；该分支已在 2026-12-30 的冻结 CLI/GUI 实机验证中通过（GUI 部分由自测控制器调用同一按钮处理函数，不是手工鼠标点击）。
 5. 抓到 token 的瞬间，状态卡立即显示并在本次会话期间保持提示：**“token已获取，现在可以关闭游戏，但是重新登录需要重新获取token”**。此时若不再继续游玩，可以正常退出游戏：退出会关闭游戏连接，排空通常随之提前完成；重新登录会生成新会话并使旧 token 失效，发送完成前不要重新登录。若继续留在游戏中，则恢复阶段仍会等待现有连接关闭或 **180 秒**宽限到期（到期由 TLS `close_notify` 收尾，最多约 3 分钟）。恢复完成后状态显示 hosts 已还原、临时 CA 已移除、本地中继已排空/停止，随后自动读取本机游戏 exe 生成预演。读取失败时可手动选择 `bin\helldivers2.exe`；版本布局不匹配时会明确提示尚未适配，不会发送请求。开始页的“抓取成功后加密保存 token 到本地”复选框默认不勾选；勾选后抓到 token 时额外写入当前 Windows 用户的 DPAPI 加密保险库（详见下文“可选：加密保险库、探活与复用”）。
-6. 预演页显示打码会话（长度 36 + sha8）、发送规则，以及“奖励类型（单选）”下拉框：默认“超级货币 Super Credits · mixId 2254107389 · 活动 2140130854”，也可选奖章可用余额（`1276729503`）、申购点（`3608481516`）或奖章累计总数别名（`2398121714`，与奖章余额是同一活动）。每轮只发所选奖励的一条 POST，不会同时发另外两种。预演页只可编辑所选模式的字段：`steady`稳妥间隔（默认，轮数1–200、轮间冷却默认25秒）；`burst`短间隔连发后长等待（每批1–20条、默认8；批次数1–200、默认1；总轮数=乘积且≤200；批后冷却默认65秒）。只读标签实时显示总轮数；禁用字段不参与发送。点击**确认发送（按上方轮数）**后还会弹出一个**默认“否”**的确认框；确认框写明所选 mixId/活动、模式、每批大小、批次数/乘法公式与总轮数、冷却、重试上限；确认前不向奖励接口发请求。
+6. 预演页显示打码会话（长度 36 + sha8）、发送规则，以及“奖励类型（单选）”下拉框：默认“超级货币 Super Credits · mixId 2254107389 · 活动 2140130854”，也可选奖章可用余额（`1276729503`）、申购点（`3608481516`）或奖章累计总数别名（`2398121714`，与奖章余额是同一活动）。每轮只发所选奖励的一条 POST，不会同时发另外两种。预演页只可编辑所选模式的字段：`steady`稳妥间隔（默认，轮数1–200、轮间冷却默认25秒）；`burst`短间隔连发后长等待（每批1–20条、默认8；批次数1–200、默认1；总轮数=乘积且≤200；批后冷却默认65秒）。只读标签实时显示总轮数；禁用字段不参与发送。预演内容区可垂直滚动（右侧滚动条或鼠标滚轮），而“确认发送/确认再次发送”和“结束并清除会话”固定在内容下方、全局页脚上方，窗口较矮时也不会消失。点击**确认发送（按上方轮数）**后还会弹出一个**默认“否”**的确认框；确认框写明所选 mixId/活动、模式、每批大小、批次数/乘法公式与总轮数、冷却、重试上限；确认前不向奖励接口发请求。
 7. 发送中状态实时显示当前阶段：429时显示“冷却N秒后重试第X轮”，每批发满后显示“长冷却N秒后继续下一轮”。发送页始终有“停止后续轮次”，冷却等待中可立即取消；请求进行中则等该条返回后停止。结果页标明“第N次测试”，逐项显示轮次、实际HTTP尝试（含429）、成功数、HTTP、HashStatus、accepted、rewarded、`mixId × amount`与最终原因。**结果页主按钮“继续用当前会话测试”**：不重新抓取、不重新加载签名块、不再次探活，token/keyblock与当前奖励/轮数/模式设置保留；修改设置后每次发送仍需明确确认。若token仍有效，429耗尽、空奖励、普通失败、取消和发送异常后都可继续；仅HTTP401/403显示“当前会话token已失效”并禁止复用，需清除会话重新抓取。**“结束并清除会话”**需确认，只清内存token与签名材料，不删除显式保存的DPAPI保险库；关闭窗口也会清除内存会话。
 8. **“清理残留”始终在底部**：清理会验证并还原 hosts、移除临时 CA、停止本地服务；清理未完成前窗口会阻止直接退出（关窗会先尝试取消并清理）。
 
@@ -294,6 +294,6 @@ python -m hd2bluecoin token delete
 - **只有测试号**：无论选择哪种奖励（单个活动或显式多轮），奖励请求都可能被风控/封禁/回收；作者不承担账号或数据后果。
 - **不提交真实材料**：真实 token、生产 keyblock、原始抓包/账号 ID、私有日志都不在本仓。提交前可运行 [`tools/check_hygiene.py`](tools/check_hygiene.py)，它支持 `--secrets` 读取仓外 denylist，但只是启发式护栏。误提交处置见 [SECURITY.md](SECURITY.md)。
 - **便携包与第三方组件**：便携包包含 Python 运行时、Tcl/Tk、cryptography/cffi/bcrypt 等编译组件与 PyInstaller 启动器；对应许可原文在包内 `THIRD_PARTY_NOTICES.txt` 与 `licenses/`。GPLv3 下对外分发衍生二进制时须同时履行对应源码提供等义务；不要打包游戏 exe、真实 keyblock 或他人闭源工具。
-- **未签名/预发布**：当前GitHub预发布版为v0.5.0-alpha.4（有限总轮数上限200、每批仍≤20；继承按模式禁用控件、同会话复测、HTTP429有界等待、DPAPI加密保险库与只读探活复用）。新上限仅离线与冻结离线冒烟验证，尚未用真实账号做产品级live。历史v0.5.0-alpha.3、v0.5.0-alpha.2、v0.5.0-alpha.1、v0.4.0-alpha.2、v0.4.0-alpha.1与v0.3.0-rc.2保留可下载。均未做代码签名、也没有更新提示或自动更新；只从本仓库GitHub Releases或可信本地构建获取并用SHA-256核对，是当前唯一的分发校验手段。
+- **未签名/预发布**：当前GitHub预发布版为v0.5.0-alpha.5（修复GUI预览页发送/结束按钮被长内容挤出：固定操作栏+独立滚动区；继承200轮上限、每批≤20、按模式禁用控件、同会话复测、HTTP429有界等待、DPAPI加密保险库与只读探活复用）。修复经离线Tk几何/滚轮测试、真实Tk截图与冻结离线冒烟验证，尚未用真实账号做产品级live。历史v0.5.0-alpha.4、v0.5.0-alpha.3、v0.5.0-alpha.2、v0.5.0-alpha.1、v0.4.0-alpha.2、v0.4.0-alpha.1与v0.3.0-rc.2保留可下载。均未做代码签名、也没有更新提示或自动更新；只从本仓库GitHub Releases或可信本地构建获取并用SHA-256核对，是当前唯一的分发校验手段。
 
 本仓是 **GPL-3.0-only**（见 [LICENSE](LICENSE)）。它把作者 MIT 研究仓 [`hd2-signature-lab`](https://github.com/deepseekv41flash/hd2-signature-lab) 中的签名/取块思路改写为独立产品实现，并在本仓以 GPLv3 发布；上游研究仓保持 MIT 和其研究边界不变。GPL 允许收费，也要求分发衍生软件时履行源码提供等义务，不是反商业限制或技术防护。离线测试、冻结冒烟与历史实机结果见 [docs/evidence.md](docs/evidence.md)。

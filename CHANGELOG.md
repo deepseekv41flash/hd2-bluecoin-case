@@ -2,6 +2,24 @@
 
 本项目遵循语义化版本风格的 `X.Y.Z[-alpha.N]`；新功能先进入 alpha，实机验证后转 rc，稳定后转正式版。
 
+## 0.5.0-alpha.5 — 2026-12-31
+
+### Fixed
+
+- **GUI预演页主操作按钮消失**：用户截图反馈预演页看不到“开始发送”的主按钮（实际文案“确认发送（按上方轮数）”）。根因是预览页把按钮放在很高的设置/规则说明之后，Tk将body限制在窗口剩余高度时裁掉超出子控件；本机修复前主窗口请求高度约1134px，默认830px、最小700px及用户约1025px高窗口均不足，按钮未映射。非发送逻辑、网络或抓取失败。
+- **固定主操作栏**：`_build_preview`现在先在`body`底部固定操作栏，保留“确认发送（按上方轮数）”/复测“确认再次发送（按上方设置）”与“结束并清除会话”，并记录`_body_refs["send_btn"]`。预览标题、会话卡、奖励/模式设置卡、规则与说明放入独立`tk.Canvas` + `ttk.Scrollbar` + 内部Frame滚动区；右侧滚动条和鼠标滚轮均可滚动，滚动时底部主按钮不移动。
+- **滚动布局实现**：`_add`/`_card`在预览构建期路由到`_content_parent`；`_render`先清理`_content_parent`/`_preview_canvas`，并在`finally`复位内容父级，避免影响其他页面。内部Frame宽度跟随Canvas；内容`<Configure>`同步scrollregion；滚轮绑定到滚动区全部后代并返回`break`，避免误改Spinbox数值；Canvas yscrollincrement=24。说明尾注保留在滚动内容末尾。其他页面、CLI、发送参数/协议、429/保险库均未改。版本升至`0.5.0-alpha.5`。
+
+### Validation
+
+- 离线**193项unittest通过**（`python -X utf8 -m unittest discover -s tests -q`，13.359秒；比alpha.4新增1项GUI几何/滚动回归）；`py_compile -W error`、hygiene、`git diff --check`通过。
+- 新测试`test_preview_actions_stay_visible_and_content_scrolls_at_short_heights`真实显示Tk根窗口，覆盖`880x700`、`960x830`、`1280x900`：断言发送按钮mapped且底边在可见客户区内；滚动区内容高度大于Canvas高度；滚轮使yview下移且Spinbox值仍为8；`yview_moveto(1.0)`到达底部而按钮屏幕位置不变。
+- 手动源码Tk实际窗口探测/截图：880x700、960x830、1600x900及1919x1025下主按钮mapped且在窗口内；滚动前后按钮固定。修复前同探测显示请求高度约1134、按钮未映射。截图来自合成内存会话的预演状态，不联网、不发送；不是冻结GUI手工live。
+
+### Build/release status
+
+- **待 clean-tree 构建与发布后回填**。
+
 ## 0.5.0-alpha.4 — 2026-12-31
 
 ### Changed

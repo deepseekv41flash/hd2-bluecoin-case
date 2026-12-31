@@ -157,6 +157,8 @@ class BlueCoinApp:
         self.armed_game_requested = False
         self.diag_visible = False
         self._body_refs: dict[str, tk.Widget] = {}
+        self._content_parent: tk.Misc | None = None
+        self._preview_canvas: tk.Canvas | None = None
         self._poll_after_id: str | None = None
         self._setup_style()
         self._build_layout()
@@ -323,14 +325,14 @@ class BlueCoinApp:
     def _add(self, text: str, *, size: int = 10, bold: bool = False, fg: str | None = None,
              bg: str | None = None, pady: tuple[int, int] = (0, 8), parent: tk.Misc | None = None,
              wraplength: int = 880) -> tk.Label:
-        label = self._mk_label(parent or self.body, text, size=size, bold=bold, fg=fg, bg=bg,
+        label = self._mk_label(parent or self._content_parent or self.body, text, size=size, bold=bold, fg=fg, bg=bg,
                                wraplength=wraplength)
         label.pack(fill="x", anchor="w", pady=pady)
         return label
 
     def _card(self, parent: tk.Misc | None = None) -> tuple[tk.Frame, tk.Frame]:
         card = tk.Frame(
-            parent or self.body, bg=COLORS["card"],
+            parent or self._content_parent or self.body, bg=COLORS["card"],
             highlightbackground=COLORS["border"], highlightthickness=1,
         )
         inner = tk.Frame(card, bg=COLORS["card"])
@@ -508,6 +510,8 @@ class BlueCoinApp:
         if self._destroying:
             return
         self._render_status()
+        self._content_parent = None
+        self._preview_canvas = None
         for child in self.body.winfo_children():
             child.destroy()
         self._body_refs = {}
@@ -515,7 +519,10 @@ class BlueCoinApp:
         builder = getattr(self, f"_build_{self.phase}", None)
         if builder is None:
             builder = self._build_fallback
-        builder()
+        try:
+            builder()
+        finally:
+            self._content_parent = None
         self._sync_chrome()
 
     def _sync_chrome(self) -> None:
@@ -654,6 +661,58 @@ class BlueCoinApp:
         self._refresh_round_total()
 
     def _build_preview(self) -> None:
+        # Primary actions stay pinned above the global footer. The tall plan/rules
+        # content scrolls independently, so the send/end buttons never fall below
+        # the visible body again when limits grow or the window is short.
+        action_row = tk.Frame(self.body, bg=COLORS["bg"])
+        action_row.pack(side="bottom", fill="x", pady=(8, 0))
+        send_label = "确认再次发送（按上方设置）" if self.session_runs else "确认发送（按上方轮数）"
+        self._body_refs["send_btn"] = self._primary(action_row, send_label, self._confirm_and_send)
+        self._secondary(action_row, "结束并清除会话", self._request_end_session, left=10)
+
+        scroll_host = tk.Frame(self.body, bg=COLORS["bg"])
+        scroll_host.pack(side="top", fill="both", expand=True)
+        scroll_host.rowconfigure(0, weight=1)
+        scroll_host.columnconfigure(0, weight=1)
+        canvas = tk.Canvas(
+            scroll_host, bg=COLORS["bg"], highlightthickness=0, borderwidth=0,
+            yscrollincrement=24,
+        )
+        scrollbar = ttk.Scrollbar(scroll_host, orient="vertical", command=canvas.yview)
+        canvas.configure(yscrollcommand=scrollbar.set)
+        canvas.grid(row=0, column=0, sticky="nsew")
+        scrollbar.grid(row=0, column=1, sticky="ns")
+        content = tk.Frame(canvas, bg=COLORS["bg"])
+        content_id = canvas.create_window((0, 0), window=content, anchor="nw")
+        self._preview_canvas = canvas
+        self._content_parent = content
+
+        def sync_scrollregion(_event: tk.Event | None = None) -> None:
+            bbox = canvas.bbox("all")
+            if bbox is not None:
+                canvas.configure(scrollregion=bbox)
+
+        def fit_width(event: tk.Event) -> None:
+            canvas.itemconfigure(content_id, width=max(1, event.width))
+
+        def scroll_with_wheel(event: tk.Event) -> str | None:
+            delta = int(getattr(event, "delta", 0) or 0)
+            if not delta:
+                return None
+            steps = int(-delta / 120) if abs(delta) >= 120 else (-1 if delta > 0 else 1)
+            if steps:
+                canvas.yview_scroll(steps, "units")
+            return "break"
+
+        content.bind("<Configure>", sync_scrollregion)
+        canvas.bind("<Configure>", fit_width)
+        canvas.bind("<MouseWheel>", scroll_with_wheel, add="+")
+
+        def bind_wheel(widget: tk.Misc) -> None:
+            widget.bind("<MouseWheel>", scroll_with_wheel, add="+")
+            for child in widget.winfo_children():
+                bind_wheel(child)
+
         self._add("同一会话的测试设置（可反复调整，无需重新抓取）", size=14, bold=True, pady=(2, 8))
         card, inner = self._card()
         card.pack(fill="x", pady=(0, 8))
@@ -733,14 +792,14 @@ class BlueCoinApp:
         rules_card.pack(fill="x", pady=(0, 8))
         self._add(rules, size=10, bg=COLORS["card"], parent=rules_inner, pady=(0, 0))
         self._refresh_mode_controls()
-        row = self._button_row()
-        send_label = "确认再次发送（按上方设置）" if self.session_runs else "确认发送（按上方轮数）"
-        self._primary(row, send_label, self._confirm_and_send)
-        self._secondary(row, "结束并清除会话", self._request_end_session, left=10)
         self._add(
             "每次新计划都会再次弹出确认；确认前不会联网。token 不会因一次测试成功、失败或429而消耗；只要没有重新登录，就可留在同一会话继续调整并测试。点“结束并清除会话”才会丢弃内存token与签名材料（已显式保存的加密保险库不会自动删除）。",
-            size=9, fg=COLORS["muted"], pady=(2, 0), wraplength=880,
+            size=9, fg=COLORS["muted"], pady=(2, 8), wraplength=880,
         )
+        # Let the wheel scroll the preview while the pointer is over any non-interactive
+        # label or card too; returning "break" also avoids accidental Spinbox edits.
+        bind_wheel(content)
+        sync_scrollregion()
 
     def _build_sending(self) -> None:
         passes = self.send_passes_requested or 1

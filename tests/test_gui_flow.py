@@ -584,6 +584,43 @@ class GuiFlowTests(unittest.TestCase):
         self.assertEqual(app.send_mode, "steady")
         self.assertIsNone(app.send_batch_size)
 
+    def test_preview_actions_stay_visible_and_content_scrolls_at_short_heights(self) -> None:
+        app = self.app
+        app.token = TOKEN; app.keyblock = BLOCK; app.token_sha8 = "b4439003"
+        app.phase = "preview"
+        app._set_token_close_hint(True)
+        self.root.deiconify()
+        app._render()
+        for geometry in ("880x700", "960x830", "1280x900"):
+            with self.subTest(geometry=geometry):
+                self.root.geometry(geometry)
+                self.root.update_idletasks(); self.root.update(); self.root.update_idletasks(); self.root.update()
+                button = app._body_refs["send_btn"]
+                self.assertEqual(button.cget("text"), "确认发送（按上方轮数）")
+                self.assertTrue(button.winfo_ismapped(), "primary send action must be mapped")
+                top = button.winfo_rooty() - self.root.winfo_rooty()
+                bottom = top + button.winfo_height()
+                self.assertGreaterEqual(top, 0)
+                self.assertLessEqual(bottom, self.root.winfo_height(), "primary send action must fit in the visible window")
+                canvas = app._preview_canvas
+                self.assertIsNotNone(canvas)
+                self.assertTrue(canvas.winfo_ismapped())
+                bbox = canvas.bbox("all")
+                self.assertIsNotNone(bbox)
+                self.assertGreater(bbox[3] - bbox[1], canvas.winfo_height(), "test geometry must exercise scrolling")
+                canvas.yview_moveto(0.0); self.root.update_idletasks(); self.root.update()
+                before = canvas.yview()
+                app.batch_size_spin.event_generate("<MouseWheel>", delta=-120)
+                self.root.update_idletasks(); self.root.update()
+                after = canvas.yview()
+                self.assertGreater(after[0], before[0], "wheel must scroll the preview content")
+                canvas.yview_moveto(1.0); self.root.update_idletasks(); self.root.update()
+                self.assertAlmostEqual(canvas.yview()[1], 1.0, places=3)
+                self.assertTrue(button.winfo_ismapped(), "scrolling must not move the pinned send action")
+                self.assertEqual(top, button.winfo_rooty() - self.root.winfo_rooty())
+                self.assertEqual(app.batch_size_var.get(), "8", "wheel scrolling must not edit the Spinbox")
+        self.root.withdraw()
+
     def test_mode_switches_disable_irrelevant_controls_and_show_derived_total(self) -> None:
         app = self.app
         app._start_capture()
