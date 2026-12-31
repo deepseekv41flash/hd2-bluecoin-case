@@ -643,4 +643,10 @@
 
 ### 17.4 冻结构建与发布
 
-- **待 clean-tree 构建与 GitHub 发布后回填**。
+- **clean-tree构建**：detached worktree源提交`421c52c4444627e3bf2ef3b1ffb93c21cd99fa32`；`python -X utf8 tools/build_portable.py`退出0。构建内**193 tests OK（14.982秒）**；BUILD_INFO：version`0.5.0-alpha.5`、built_utc`2026-12-31T06:07:43.284395+00:00`、source_tree_dirty=no、Python3.13.9/PyInstaller6.16.0、unsigned、live_validated=no。
+- **构建内冻结smoke**：冻结CLI版本输出`hd2-bluecoin 0.5.0-alpha.5`；默认/burst 2×3干跑计划、合成UUID真实DPAPI保存→状态→删除、非法输入、protected-out、helper派发（CLI+GUI）与GUI启动初始化（system_level=ready）通过；ZIP 980 entries，干净解压再smoke（版本+默认dry-run）通过。**冻结GUI仅验证启动初始化/版本**，未在冻结exe中通过真实预演状态驱动布局；布局修复由源码真实Tk几何测试、滚轮测试与截图验证。
+- **资产**：portable 980唯一entries、17,620,049 bytes、SHA-256 `9ba0494957f335d44eb723bc5c2a8fad4de2eb101690965062deb2cfe6c88f38`；CLI-only 980唯一entries、15,270,075 bytes、SHA-256 `c47a9784374fe7def60807caa15ff466be20cc776cf48ba430019af7a031f358`；GUI-only 980唯一entries、15,469,104 bytes、SHA-256 `14d916574015c54fe09a1318b9ff936be15c1332a3e1b27f072e664864471a52`。同一已验证便携目录派生、未重编译，各自临时解压smoke通过：CLI版本0.5.0-alpha.5、默认/burst 2×3、合成UUID真实DPAPI往返、protected-out；GUI-only版本/启动、根子项、helper外部state拒绝。两分包分别只含CLI或GUI exe；EDITION.txt由私有分包脚本更新为alpha.5 GUI修复与继承alpha.4说明，CLI-only示例含有效`--send-mode burst --batch-size 2 --batch-count 3`。
+- **清单/本地校验**：`SHA256SUMS.txt`359 bytes、SHA-256 `8932284521d6e2045783f58467ac9f9054276a8535109ee6111826f05c928923`；三包`sha256sum -c` OK。
+- **CI（构建源）**：源提交`421c52c` checks run`52913327721` success。
+- **归档文档时点说明**：三包来自构建准备提交`421c52c`；最终哈希/构建/发布记录在构建后回填仓库。包内README的SHA-256区块、CHANGELOG构建段仍为预发布文案；最终校验值以Release资产`SHA256SUMS.txt`、本仓发布说明与本节为准。
+- **发布/API**：待发布后核对并回填。

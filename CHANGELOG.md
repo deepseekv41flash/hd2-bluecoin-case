@@ -18,7 +18,9 @@
 
 ### Build/release status
 
-- **待 clean-tree 构建与发布后回填**。
+- **clean-tree构建**：commit`421c52c4444627e3bf2ef3b1ffb93c21cd99fa32`（`fix(gui): keep preview send actions visible with scrollable content`）；BUILD_INFO version`0.5.0-alpha.5`、source_tree_dirty=no、UTC`2026-12-31T06:07:43.284395+00:00`、Python3.13.9/PyInstaller6.16.0、unsigned、live_validated=no。构建内**193 tests OK（14.982秒）**；冻结离线smoke通过：版本、默认/burst 2×3干跑、合成UUID真实DPAPI保存→状态→删除、非法输入、protected-out、helper与GUI初始化；解压后再冒烟通过。冻结GUI仅初始化，未在冻结exe内驱动预演布局；该修复由源码真实Tk测试与截图验证。
+- **资产**：portable `9ba0494957f335d44eb723bc5c2a8fad4de2eb101690965062deb2cfe6c88f38`（17,620,049 bytes，980唯一entries）；CLI-only `c47a9784374fe7def60807caa15ff466be20cc776cf48ba430019af7a031f358`（15,270,075 bytes，980唯一entries）；GUI-only `14d916574015c54fe09a1318b9ff936be15c1332a3e1b27f072e664864471a52`（15,469,104 bytes，980唯一entries）。CLI-only/GUI-only从同一已验证便携目录派生、未重编译，各自解压smoke通过（版本0.5.0-alpha.5、默认/burst、DPAPI、protected-out、GUI初始化/helper外部state拒绝）。EDITION.txt更新为alpha.5修复/继承说明，分包均只含本版exe。manifest359 bytes SHA-256`8932284521d6e2045783f58467ac9f9054276a8535109ee6111826f05c928923`，本地sha256sum -c全OK。
+- **CI**：源提交`421c52c` checks run`52913327721` success。发布状态、四资产服务端核对与发布文档CI见随后发布核对记录及[docs/evidence.md](docs/evidence.md)§17.4。
 
 ## 0.5.0-alpha.4 — 2026-12-31
 

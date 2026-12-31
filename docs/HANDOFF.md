@@ -33,7 +33,9 @@
 
 ### 构建与发布记录
 
-- **待 clean-tree 构建与 GitHub 发布后回填实际 commit/BUILD_INFO/哈希/大小/CI/release id**。
+- **构建/CI**：干净detached worktree来自`421c52c4444627e3bf2ef3b1ffb93c21cd99fa32`；BUILD_INFO version`0.5.0-alpha.5`、source_tree_dirty=no、UTC`2026-12-31T06:07:43.284395+00:00`、Python3.13.9/PyInstaller6.16.0、unsigned、live_validated=no；构建内193 tests OK（14.982秒）。CI（`checks` run`52913327721`）success。
+- **资产/冻结smoke**：portable `9ba04949…c88f38`（17,620,049 bytes）、CLI-only `c47a9784…1f358`（15,270,075 bytes）、GUI-only `14d91657…471a52`（15,469,104 bytes），各980唯一entries；manifest359 bytes digest`89322845…c928923`，sha256sum -c全OK。构建smoke（默认/burst2×3、合成UUID真实DPAPI往返、protected-out、helper、GUI初始化）与CLI-only/GUI-only各自解压smoke通过；EDITION.txt更新alpha.5修复/继承说明和有效命令。冻结GUI仅初始化，未在冻结exe内驱动预演页面；修复由真实Tk源码测试与截图验证。
+- **发布**：待创建GitHub pre-release并上载四资产；发布后回填release id、服务端digest/大小、tag/target与文档CI。
 
 ## 0.5.0-alpha.4 交接（2026-12-31，历史）
 
